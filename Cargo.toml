@@ -1,13 +1,13 @@
 [package]
-name = "{{crate}}"
+name = "sungma-lang"
 version = "0.1.0"
 edition = "2024"
-description = "{{description}}"
+description = "Sungma's namespace language: parser, printer and rewrite semantics"
 license = "Apache-2.0"
-repository = "https://github.com/dzong-labs/{{repo}}"
+repository = "https://github.com/dzong-labs/sungma-lang"
 exclude = ["/.github", "/.githooks", "/.vscode", "/docs", "/scripts"]
 
-# {{Repo}}'s own code is safe Rust, tests included; only dependencies may use
+# Sungma-lang's own code is safe Rust, tests included; only dependencies may use
 # unsafe.
 [lints.rust]
 unsafe_code = "forbid"
