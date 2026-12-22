@@ -1,4 +1,4 @@
-//! {{description}}
+//! Sungma's namespace language: parser, printer and rewrite semantics
 
 /// The crate's version, as Cargo.toml sets it.
 #[must_use]
