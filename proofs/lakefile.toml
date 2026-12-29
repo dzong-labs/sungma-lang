@@ -4,3 +4,7 @@ defaultTargets = ["SungmaLang"]
 [[lean_lib]]
 name = "SungmaLang"
 globs = ["SungmaLang", "SungmaLang.+"]
+
+[[lean_exe]]
+name = "compare"
+root = "Compare"

@@ -1,3 +1,4 @@
+pub mod compiler;
 pub mod identifiers;
 pub mod name;
 pub mod namespace;

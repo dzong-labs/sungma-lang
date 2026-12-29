@@ -11,6 +11,7 @@ Each part has one job, and depends only on those above it.
 - `rewrite`: the tree a relation's rewrite is.
 - `namespace`: a namespace's relations, rewrites and constraints, checked whole when it's built. It knows no other namespace, so it answers what it refers to and leaves resolving that to the caller.
 - `identifiers`: maps a namespace in names to one in ids, with ids from a lookup the caller injects.
+- `compiler`: a rewrite that holds ids as bytecode, and bytecode as bytes, as [the compiler's guarantees](docs/compiler-assume-guarantee.md) describe.
 - `tdl`: the parser and printer of TDL, as [the TDL specification](docs/specs/theory-documents.md) describes.
 
 Rewrites and namespaces are generic over how relations and namespaces are named, so a caller can hold them by name or by an id of its own.
@@ -45,6 +46,13 @@ Rewrites and namespaces are generic over how relations and namespaces are named,
 - There is one table for every name. A relation and a namespace with the same text share one id, since the tree says which an id is.
 - Every distinct name is asked for in one call, the namespace's own included. A table can't come back in the wrong order, as a list of ids could.
 - A table that lacks a name is refused, and so is one that gives two names one id, even a relation and a namespace. Entries that weren't asked for are ignored.
+
+## Compiler
+
+- It keeps a stack of its own, as [the proved model](proofs/README.md) does, so no depth of tree overflows the call stack. The stack borrows the tree.
+- A count is checked when its union or intersection is opened. A refusal gives no list.
+- sungma-check owns the format. The compiler gives plain integers and holds the opcodes itself, so it depends on nothing of sungma-check.
+- It compiles one rewrite. The caller goes through a namespace's relations.
 
 ## Parser
 

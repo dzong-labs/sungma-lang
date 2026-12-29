@@ -30,6 +30,7 @@ CI's `passed` check must succeed. It runs these, and the hooks run most of them 
 - Dependency audit: `cargo audit --deny warnings`, and again with `--file fuzz/Cargo.lock` for the fuzz crate.
 - Dependency graph: `cargo deny --locked check bans licenses sources`, under the rules in `deny.toml`.
 - CodeQL, for Rust and for the workflows.
+- Agreement with the proofs: `scripts/compare.sh`, described below, on a change to the Rust, the proofs or the pipeline.
 - Sign-off: every commit is signed off by its author, as [License](#license) describes. The `DCO` check verifies it on every pull request; only Dependabot's own commits, on pull requests it opened, are exempt.
 
 CI's `proofs passed` check must succeed too. It builds the Lean proofs and audits their axioms; [proofs/README.md](proofs/README.md#build) says how to build them locally.
@@ -53,6 +54,8 @@ As in CI on a pull request, `mutants` tests only the lines changed since the bra
 
 The weekly workflow runs the property tests with many more cases, and checks that the release package is reproducible: `scripts/reproducible.sh` packages the crate twice, from two clones, with `scripts/package.sh`, the packaging the release workflow signs, and compares them bit for bit.
 
+`scripts/compare.sh [seed] [count]` compares the compiler with [the proved model of it](proofs/README.md#the-rust-compiler-against-it). It needs cargo and [elan](https://github.com/leanprover/elan). A seed and count give the same trees every time. CI runs seed 1; the weekly workflow takes a fresh seed, prints it and runs more trees.
+
 `scripts/fuzz.sh` fuzzes every target under `fuzz/fuzz_targets`, on Linux, with a nightly toolchain and `cargo-fuzz`. The Rust workflow runs it for 30 seconds a target, and the Weekly workflow for ten minutes.
 
 ```sh
@@ -61,7 +64,7 @@ NIGHTLY=nightly-2026-10-01 scripts/fuzz.sh 60
 
 ## Tests
 
-Tests come with the change, written first where you can. New behaviour gets tests of that behaviour, and a bug fix gets a test that fails without the fix. A pull request that adds functionality without tests won't merge. Tests that a broken parser can make very slow go in `tests/tdl_large.rs`. `cargo test` runs it after `tests/tdl.rs` and stops at the first file that fails, so mutation tests don't time out on them.
+Tests come with the change, written first where you can. New behaviour gets tests of that behaviour, and a bug fix gets a test that fails without the fix. A pull request that adds functionality without tests won't merge. Tests that a broken parser can make very slow go in `tests/tdl_large.rs`, and those of the compiler in `tests/compiler_large.rs`. `cargo test` runs each after the quick file of the same name and stops at the first file that fails, so mutation tests don't time out on them.
 
 ## Code and docs
 
