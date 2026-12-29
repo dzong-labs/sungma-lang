@@ -1,8 +1,15 @@
 mod grammar;
 
-use std::time::{Duration, Instant};
+use std::{
+    collections::HashSet,
+    time::{Duration, Instant},
+};
 
-use proptest::{collection::vec, prelude::*};
+use proptest::{
+    collection::{btree_set, vec},
+    option,
+    prelude::*,
+};
 use sungma_lang::tdl::{
     self, DEFAULT_MAX_ERRORS, ErrorKind, Named, NamedConstraint, NamespaceDocument, Place, Refusal,
     Settings, TdlError,
@@ -727,8 +734,7 @@ namespace: folder
 fn references_of(document: &NamespaceDocument) -> Vec<String> {
     document
         .references()
-        .iter()
-        .map(ToString::to_string)
+        .map(|reference| reference.to_string())
         .collect()
 }
 
@@ -762,17 +768,17 @@ namespace: folder
             "io.dir#owner",
         ]
     );
-    assert!(folder.references().is_empty());
+    assert_eq!(folder.references().next(), None);
     let document = one("namespace: user
 ")?;
-    assert!(document.references().is_empty());
+    assert_eq!(document.references().next(), None);
     let document = one("theory: t
 namespace: a
   r<b#m>
   p<b>
 ")?;
     assert_eq!(
-        document.references(),
+        document.references().collect::<Vec<_>>(),
         [
             tdl::Reference {
                 namespace: namespace_name("t.b"),
@@ -785,6 +791,90 @@ namespace: a
         ]
     );
     Ok(())
+}
+
+#[test]
+fn a_caller_can_stop_before_billions_of_references() -> TestResult {
+    const MANY: usize = 50_000;
+    let namespaces: Vec<_> = (0..MANY).map(|i| format!("n{i}")).collect();
+    let follows: Vec<_> = (0..MANY).map(|i| format!("(p, r{i})")).collect();
+    let document = one(&format!(
+        "namespace: a\n  p<{}>\n  v: {}\n",
+        namespaces.join(", "),
+        follows.join(" | ")
+    ))?;
+    let first: Vec<_> = document
+        .references()
+        .skip(MANY)
+        .take(3)
+        .map(|reference| reference.to_string())
+        .collect();
+    assert_eq!(first, ["n0#r0", "n1#r0", "n2#r0"]);
+    Ok(())
+}
+
+#[test]
+fn many_constraints_on_one_namespace_are_read_once_for_every_relation_followed() -> TestResult {
+    const MANY: usize = 50_000;
+    let constraints: Vec<_> = (0..MANY).map(|i| format!("b#s{i}")).collect();
+    let follows: Vec<_> = (0..MANY).map(|i| format!("(p, r{i})")).collect();
+    let document = one(&format!(
+        "namespace: a\n  p<{}>\n  v: {}\n",
+        constraints.join(", "),
+        follows.join(" | ")
+    ))?;
+    assert_eq!(document.references().count(), 2 * MANY);
+    Ok(())
+}
+
+proptest! {
+    #[test]
+    fn references_are_every_pair_once(
+        factsets in vec(btree_set((0..4usize, option::of(0..3usize)), 0..6), 1..4),
+        follows in vec((0..3usize, 0..3usize), 1..8),
+    ) {
+        let own = namespace_name("n0");
+        let namespace = |i: usize| namespace_name(&format!("n{i}"));
+        let computed = |i: usize| relation(&format!("r{i}"));
+        let factset = |i: usize| relation(&format!("p{i}"));
+        let mut expected = HashSet::new();
+        let mut declared = Vec::new();
+        for (at, entries) in factsets.iter().enumerate() {
+            let mut constraints = vec![Constraint::Identity];
+            for &(named, set) in entries {
+                let set = set.map(computed);
+                expected.insert((namespace(named), set.clone()));
+                constraints.push(match set {
+                    None => Constraint::Resource(namespace(named)),
+                    Some(set) => Constraint::Subjectset(namespace(named), set),
+                });
+            }
+            declared.push((factset(at), This, constraints));
+        }
+        let mut fact_tos = Vec::new();
+        for &(at, followed) in &follows {
+            let at = at % factsets.len();
+            for &(named, _) in factsets.get(at).into_iter().flatten() {
+                expected.insert((namespace(named), Some(computed(followed))));
+            }
+            fact_tos.push(FactTo {
+                factset: factset(at),
+                computed: computed(followed),
+            });
+        }
+        expected.retain(|(named, _)| *named != own);
+        for (at, fact_to) in fact_tos.into_iter().enumerate() {
+            declared.push((relation(&format!("v{at}")), fact_to, Vec::new()));
+        }
+        let relations: Named = Namespace::new(declared)?;
+        let again = tdl::references(&own, &relations);
+        prop_assert!(tdl::references(&own, &relations).eq(again));
+        let found: Vec<_> = tdl::references(&own, &relations)
+            .map(|reference| (reference.namespace, reference.relation))
+            .collect();
+        prop_assert_eq!(found.len(), expected.len());
+        prop_assert_eq!(found.into_iter().collect::<HashSet<_>>(), expected);
+    }
 }
 
 #[test]

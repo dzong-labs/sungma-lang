@@ -120,7 +120,7 @@ PE12. **A name that would forge a log.** A malformed name that holds a line feed
 - That a namespace or relation outside the document's own namespace exists. Whoever resolves references checks that, since the parser reads one namespace at a time.
 - That a rewrite is what its author meant. Warnings help with that, and refuse nothing.
 - That a document looks to a person the way the parser reads it. A comment can hold characters that some editors show as a line break or in another order.
-- That a namespace's list of references is in line with the document's length. It can hold one for each namespace a factset allows times each relation followed through it.
+- That the number of a namespace's references is in line with the document's length. There can be as many as the namespaces a factset allows times the relations followed through it.
 - That a namespace may be written by whoever sent it, one whose first segment is `sungma` included. Write decides that.
 - That comments, line breaks and the author's order survive a round trip.
 - That the tree of a namespace built in code is safe to copy or compare at any depth. The parser never gives one deeper than the limit.
@@ -133,7 +133,7 @@ The parser is trusted by everything after it. A rewrite read wrong is a rule lik
 
 A person who reviews a document trusts what an editor shows. The printed form has no comments and no characters outside the grammar, so it shows what the parser read. Reviewing that is safer than reviewing the text as sent. See [#52](https://github.com/dzong-labs/sungma-lang/issues/52).
 
-The list of references needs a limit of its own where it is used, whatever limit the document had. See [#51](https://github.com/dzong-labs/sungma-lang/issues/51).
+A namespace's references can number as many as the namespaces a factset allows times the relations followed through it. They come one at a time, in memory in line with the size of the namespace. A caller needs a limit of its own on how many it takes, whatever limit the document had.
 
 The parser keeps no secrets. An error or a warning can quote the document, so whoever may see one sees part of it.
 

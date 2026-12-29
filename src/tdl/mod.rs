@@ -49,7 +49,7 @@ pub struct NamespaceDocument {
 }
 
 impl NamespaceDocument {
-    pub fn references(&self) -> Vec<Reference> {
+    pub fn references(&self) -> impl Iterator<Item = Reference> {
         references(&self.namespace, &self.relations)
     }
 
@@ -73,49 +73,84 @@ impl Display for Reference {
     }
 }
 
-pub fn references(own: &NamespaceName, relations: &Named) -> Vec<Reference> {
-    let mut seen = HashSet::new();
-    let mut found = Vec::new();
-    let mut refer = |namespace: &NamespaceName, relation: Option<&RelationName>| {
-        if namespace == own {
-            return;
-        }
-        let reference = Reference {
-            namespace: namespace.clone(),
-            relation: relation.cloned(),
-        };
-        if seen.insert(reference.clone()) {
-            found.push(reference);
-        }
-    };
-    let mut factset_namespaces = HashMap::new();
+pub fn references(own: &NamespaceName, relations: &Named) -> impl Iterator<Item = Reference> {
+    let outside =
+        move |constraint| Constraint::namespace(constraint).filter(|&namespace| namespace != own);
+    let factset_namespaces: HashMap<_, Vec<_>> = relations
+        .relations()
+        .map(|(factset, _)| {
+            let mut seen = HashSet::new();
+            let namespaces = relations
+                .constraints(factset)
+                .iter()
+                .filter_map(outside)
+                .filter(|&namespace| seen.insert(namespace))
+                .collect();
+            (factset, namespaces)
+        })
+        .collect();
+    let mut referred = Vec::new();
+    let mut groups: HashMap<_, Group> = HashMap::new();
     let mut walked = HashSet::new();
     for (relation, rewrite) in relations.relations() {
         for constraint in relations.constraints(relation) {
-            match constraint {
-                Constraint::Identity => {}
-                Constraint::Resource(namespace) => refer(namespace, None),
-                Constraint::Subjectset(namespace, set) => refer(namespace, Some(set)),
-            }
+            let Some(namespace) = outside(constraint) else {
+                continue;
+            };
+            let set = match constraint {
+                Constraint::Identity | Constraint::Resource(_) => None,
+                Constraint::Subjectset(_, set) => Some(set),
+            };
+            group(&mut groups, &mut referred, set)
+                .constrained
+                .push(namespace);
         }
         for (factset, computed) in rewrite.fact_tos() {
-            if !walked.insert((factset, computed)) {
-                continue;
-            }
-            let namespaces: &Vec<_> = factset_namespaces.entry(factset).or_insert_with(|| {
-                let mut seen = HashSet::new();
-                let constraints = relations.constraints(factset).iter();
-                constraints
-                    .filter_map(Constraint::namespace)
-                    .filter(|namespace| seen.insert(*namespace))
-                    .collect()
-            });
-            for &namespace in namespaces {
-                refer(namespace, Some(computed));
+            if walked.insert((factset, computed)) {
+                group(&mut groups, &mut referred, Some(computed))
+                    .factsets
+                    .push(factset);
             }
         }
     }
-    found
+    referred.into_iter().flat_map(move |relation| {
+        let Group {
+            constrained,
+            factsets,
+        } = groups.remove(&relation).unwrap_or_default();
+        let followed_into = factsets
+            .into_iter()
+            .filter_map(|factset| factset_namespaces.get(factset))
+            .flatten()
+            .copied();
+        let mut seen = HashSet::new();
+        let namespaces: Vec<_> = constrained
+            .into_iter()
+            .chain(followed_into)
+            .filter(|&namespace| seen.insert(namespace))
+            .collect();
+        namespaces.into_iter().map(move |namespace| Reference {
+            namespace: namespace.clone(),
+            relation: relation.cloned(),
+        })
+    })
+}
+
+#[derive(Default)]
+struct Group<'n> {
+    constrained: Vec<&'n NamespaceName>,
+    factsets: Vec<&'n RelationName>,
+}
+
+fn group<'g, 'n>(
+    groups: &'g mut HashMap<Option<&'n RelationName>, Group<'n>>,
+    referred: &mut Vec<Option<&'n RelationName>>,
+    relation: Option<&'n RelationName>,
+) -> &'g mut Group<'n> {
+    groups.entry(relation).or_insert_with(|| {
+        referred.push(relation);
+        Group::default()
+    })
 }
 
 #[derive(Debug, Error)]

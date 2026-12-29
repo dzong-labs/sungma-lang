@@ -57,6 +57,7 @@ Rewrites and namespaces are generic over how relations and namespaces are named,
 ## Parser
 
 - Parsing is linear in the length of a document: one pass lexes it, one parses it, and each namespace gets the linear checks.
+- A namespace's references to others come one at a time, since they can far outnumber its length. Memory, and the work before the first and between two, are linear in the size of the namespace. They're grouped by the relation they name. Each factset's namespaces are listed once, so many constraints on one namespace aren't read again for each relation followed.
 - A character no token starts with joins the name it's written against, so a malformed name is refused whole.
 - A rewrite is parsed from its own relation's lexemes only, so the next relation reads as the end.
 - The depth limit is held while the tree is built, and parentheses are counted apart from levels, since they add no level to the tree. No rewrite, however long, builds a deeper tree or recurses deeper than the limit.
