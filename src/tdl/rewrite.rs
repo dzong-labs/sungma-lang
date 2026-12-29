@@ -137,7 +137,7 @@ fn refused_in_comment(c: char) -> bool {
         )
 }
 
-pub(crate) fn lex(text: &str, most_refused: usize) -> (Vec<Lexeme<'_>>, Vec<(Place, char)>) {
+pub(crate) fn lex(text: &str, cap: usize) -> (Vec<Lexeme<'_>>, Vec<(Place, char)>) {
     let mut lexemes = Vec::new();
     let mut refused = Vec::new();
     let mut chars = text.char_indices().peekable();
@@ -155,7 +155,7 @@ pub(crate) fn lex(text: &str, most_refused: usize) -> (Vec<Lexeme<'_>>, Vec<(Pla
                 while let Some((_, c)) = chars.next_if(|&(_, c)| c != '\n') {
                     column += 1;
                     let ends_line = c == '\r' && matches!(chars.peek(), Some((_, '\n')));
-                    if refused_in_comment(c) && !ends_line && refused.len() < most_refused {
+                    if refused_in_comment(c) && !ends_line && refused.len() <= cap {
                         refused.push((Place { line, column }, c));
                     }
                 }

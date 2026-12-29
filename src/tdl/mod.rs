@@ -180,7 +180,7 @@ pub fn parse_with(text: &str, settings: Settings) -> Result<Parsed, Refusal> {
     if text.starts_with('\u{feff}') {
         return Err(Problems(vec![unplaced(ErrorKind::ByteOrderMark)]));
     }
-    let (lexemes, refused) = lex(text, settings.errors.saturating_add(1));
+    let (lexemes, refused) = lex(text, settings.errors);
     let mut reader = Reader {
         text,
         cursor: Cursor::new(&lexemes, 0, lexemes.len()),
