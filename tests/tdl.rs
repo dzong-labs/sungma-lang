@@ -1,6 +1,9 @@
 mod grammar;
 
-use std::time::{Duration, Instant};
+use std::{
+    num::NonZeroUsize,
+    time::{Duration, Instant},
+};
 
 use proptest::{collection::vec, prelude::*};
 use sungma_lang::tdl::{
@@ -702,7 +705,7 @@ namespace: folder
     assert_eq!(error.place, place(4, 3));
     assert_eq!(
         error.kind.to_string(),
-        "relation 'v' follows 'viewer', which namespace 't.folder' doesn't declare"
+        "relation 'v': a factset allows namespace 't.folder', which doesn't declare computed subjectset 'viewer'"
     );
     let error = only(
         "namespace: a
@@ -712,7 +715,7 @@ namespace: folder
     )?;
     assert_eq!(
         error.kind.to_string(),
-        "relation 'v' follows 'x', which namespace 'a' doesn't declare"
+        "relation 'v': a factset allows namespace 'a', which doesn't declare computed subjectset 'x'"
     );
     parsed(
         "namespace: a
@@ -751,16 +754,7 @@ namespace: folder
     };
     assert_eq!(
         references_of(file),
-        [
-            "group#member",
-            "drive.folder",
-            "io.dir",
-            "group",
-            "drive.folder#viewer",
-            "io.dir#viewer",
-            "drive.folder#owner",
-            "io.dir#owner",
-        ]
+        ["group#member", "drive.folder", "io.dir", "group"]
     );
     assert!(folder.references().is_empty());
     let document = one("namespace: user
@@ -788,6 +782,36 @@ namespace: a
 }
 
 #[test]
+fn a_factset_declared_twice_is_read_from_its_first_declaration() -> TestResult {
+    assert_eq!(
+        messages(
+            "namespace: a
+  p<b>
+  p<a>
+  v: (p, x)
+"
+        )?,
+        ["line 3, column 3: namespace 'a': relation 'p' is declared more than once"]
+    );
+    Ok(())
+}
+
+#[test]
+fn a_computed_subjectset_in_another_namespace_is_not_a_reference() -> TestResult {
+    let document = one("namespace: file
+  parent<folder>
+  viewer: (parent, viewer) | (parent, anything)
+")?;
+    assert_eq!(references_of(&document), ["folder"]);
+    let own = namespace_name("file");
+    let problems = document
+        .relations
+        .references(&own, |_, _| Some(false), NonZeroUsize::MAX);
+    assert!(problems.is_empty());
+    Ok(())
+}
+
+#[test]
 fn fact_tos_are_found_in_a_rewrite_of_any_depth() {
     let mut rewrite = FactTo {
         factset: relation("p"),
@@ -801,17 +825,7 @@ fn fact_tos_are_found_in_a_rewrite_of_any_depth() {
 }
 
 #[test]
-fn pairs_followed_many_times_are_listed_and_reported_once() -> TestResult {
-    let document = one("namespace: a
-  p<b#m, b#n, c>
-  q<b>
-  v: (p, r) | (p, r) | (q, r)
-  w: (p, r) | (p, s)
-")?;
-    assert_eq!(
-        references_of(&document),
-        ["b#m", "b#n", "c", "b", "b#r", "c#r", "b#s", "c#s"]
-    );
+fn a_computed_subjectset_read_many_times_is_reported_once() -> TestResult {
     let errors = refused(
         "namespace: a
   p<a, a#v, b>
@@ -824,12 +838,14 @@ fn pairs_followed_many_times_are_listed_and_reported_once() -> TestResult {
         .iter()
         .map(|error| (error.relation.as_deref(), error.kind.to_string()))
         .collect();
-    let follows = |relation| {
-        format!("relation '{relation}' follows 'x', which namespace 'a' doesn't declare")
+    let undeclared = |relation| {
+        format!(
+            "relation '{relation}': a factset allows namespace 'a', which doesn't declare computed subjectset 'x'"
+        )
     };
     assert_eq!(
         found,
-        [(Some("v"), follows("v")), (Some("w"), follows("w"))]
+        [(Some("v"), undeclared("v")), (Some("w"), undeclared("w"))]
     );
     Ok(())
 }
@@ -1420,7 +1436,7 @@ fn each_check_refuses_what_it_should() -> TestResult {
         ),
         (
             "namespace: t\n  p<t>\n  r: (p, x)\n",
-            "follows 'x', which namespace 't'",
+            "namespace 't', which doesn't declare computed subjectset 'x'",
         ),
         (
             "namespace: t\n  a: b\n  b: a\n",
@@ -2870,7 +2886,7 @@ fn a_failed_check_doesnt_hide_the_references_to_its_own_namespace() -> TestResul
         )?,
         [
             "line 3, column 3: namespace 'folder': relation 'owner' has constraint 'folder#nope', whose namespace doesn't declare its relation".to_owned(),
-            "line 4, column 3: relation 'viewer' follows 'gone', which namespace 'folder' doesn't declare".to_owned(),
+            "line 4, column 3: relation 'viewer': a factset allows namespace 'folder', which doesn't declare computed subjectset 'gone'".to_owned(),
             "line 5, column 3: namespace 'folder': relation 'x' references 'missing', which the namespace doesn't declare".to_owned(),
         ]
     );
@@ -3055,10 +3071,10 @@ fn a_list_left_open_ends_at_a_header() -> TestResult {
 fn a_long_relation_name_with_many_undeclared_references_is_refused_in_linear_time() -> TestResult {
     let name = "r".repeat(LARGE / 2);
     let constraints: Vec<_> = (0..100_000).map(|i| format!("n#r{i}")).collect();
-    let follows: Vec<_> = (0..100_000).map(|i| format!("(f, r{i})")).collect();
+    let fact_tos: Vec<_> = (0..100_000).map(|i| format!("(f, r{i})")).collect();
     for text in [
         format!("namespace: n\n  {name}<{}>\n", constraints.join(", ")),
-        format!("namespace: n\n  f<n>\n  {name}: {}\n", follows.join(" | ")),
+        format!("namespace: n\n  f<n>\n  {name}: {}\n", fact_tos.join(" | ")),
     ] {
         let start = Instant::now();
         refused(&text)?;

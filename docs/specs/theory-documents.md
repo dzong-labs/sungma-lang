@@ -116,7 +116,7 @@ A relation's rewrite defines the closure of each of its subjectsets. Each kind o
 
 - `this` adds the subjects bound by the subjectset's own facts, and the closure of each subjectset among them.
 - A computed subjectset adds the closure of the named relation on the same resource.
-- A fact-to-subjectset reads the facts on the same resource under the factset relation. For each subject they bind, it adds the closure of the followed relation on that subject's resource. An identity has no resource, so it adds nothing.
+- A fact-to-subjectset reads the facts on the same resource under the factset relation. For each subject they bind, it adds the closure of the computed subjectset on that subject's resource. An identity has no resource, so it adds nothing.
 
 Each term produces a set of subjects, and operators combine those sets: 
 
@@ -193,7 +193,7 @@ A document is rejected if it breaks a rule of TDL, declares one namespace twice 
 - a computed subjectset or a factset names an undeclared relation;
 - a rewrite reads `this` without constraints, or a relation declares constraints without reading `this`;
 - a constraint names its own namespace with a relation it doesn't declare;
-- a fact-to-subjectset's factset names its own namespace in a constraint, and the namespace doesn't declare the followed relation: in `folder`, with `parent<folder>`, `(parent, viewer)` needs `folder` to declare `viewer`;
+- a fact-to-subjectset's factset names its own namespace in a constraint, and the namespace doesn't declare the computed subjectset: in `folder`, with `parent<folder>`, `(parent, viewer)` needs `folder` to declare `viewer`;
 - computed subjectsets form a cycle, such as `viewer: editor` with `editor: viewer`. A cycle through a fact-to-subjectset, such as folders in folders, is allowed.
 
 The parser checks each namespace on its own. It doesn't check references to other namespaces, in the document or outside it.
@@ -204,8 +204,7 @@ The parser works like a compiler. It compiles each namespace on its own and trus
 
 Alongside each namespace, the parser returns its references to other namespaces, like an object file's list of external symbols:
 
-- each namespace a constraint names, with the relation when the constraint names one: `<group>` refers to `group`, and `<group#member>` to `group#member` alone;
-- each namespace a fact-to-subjectset follows into, with the followed relation: in `file`, with `parent<folder>`, `(parent, viewer)` refers to `folder#viewer`.
+- each namespace a constraint names, with the relation when the constraint names one: `<group>` refers to `group`, and `<group#member>` to `group#member` alone.
 
 Each reference appears once, by its fully qualified name. A reference to the namespace itself isn't listed, since the parser has already checked it.
 
@@ -303,11 +302,11 @@ The parser takes untrusted input in a security system, so its tests cover hostil
 1. Each check in [Checks](#checks) refuses what it should, including a relation that excludes itself, and allows cycles through a fact-to-subjectset and relations that share a target.
 2. An empty constraint list, an entry twice, or a malformed entry is refused.
 3. A dangling target within a namespace is reported once per relation that names it, and a set of relations that reach each other is one cycle error with the full path.
-4. A constraint or fact-to-subjectset that names another namespace isn't checked, whether that namespace is in the document or not.
+4. A constraint that names another namespace isn't checked, whether that namespace is in the document or not.
 
 #### References
 
-1. Each namespace's references list every other namespace its constraints name, with the relation where one is named, and every followed relation of its fact-to-subjectsets, each once, by full name, and never the namespace itself.
+1. Each namespace's references list every other namespace its constraints name, with the relation where one is named, each once, by full name, in the order written, and never the namespace itself. A computed subjectset adds none.
 
 #### Warnings
 
