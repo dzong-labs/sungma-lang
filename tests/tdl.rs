@@ -12,7 +12,7 @@ use sungma_lang::{
         MAX_NAMESPACE_BYTES, MAX_QUOTE_BYTES, MAX_RELATION_BYTES, NameError, NamespaceName,
         RelationName,
     },
-    namespace::{Constraint, DEFAULT_REWRITE_DEPTH, Namespace, NamespaceError},
+    namespace::{Constraint, Namespace, NamespaceError, RewriteDepth},
     nonempty,
     problems::Problems,
     rewrite::Rewrite::{self, Computed, FactTo, Intersection, This, Union},
@@ -21,6 +21,8 @@ use sungma_lang::{
 use grammar::{DECLARED, exclusion, fact_to, intersection, name, union};
 
 const LARGE: usize = 2 * 1024 * 1024;
+
+const DEEPEST: usize = RewriteDepth::MAX.levels();
 
 type TestResult<T = ()> = Result<T, Box<dyn std::error::Error + Send + Sync>>;
 
@@ -786,7 +788,7 @@ namespace: a
 }
 
 #[test]
-fn references_are_found_in_a_rewrite_of_any_depth() -> TestResult {
+fn fact_tos_are_found_in_a_rewrite_of_any_depth() {
     let mut rewrite = FactTo {
         factset: relation("p"),
         computed: relation("v"),
@@ -794,26 +796,8 @@ fn references_are_found_in_a_rewrite_of_any_depth() -> TestResult {
     for _ in 1..100_000 {
         rewrite = exclusion(This, rewrite);
     }
-    let parent = Constraint::Resource(namespace_name("folder"));
-    with_large_stack(move || {
-        let relations = Namespace::with_depth(
-            vec![
-                (relation("p"), This, vec![parent]),
-                (relation("r"), rewrite, vec![Constraint::Identity]),
-            ],
-            usize::MAX,
-        )?;
-        let own = namespace_name("file");
-        let found = std::thread::scope(|scope| {
-            scope
-                .spawn(|| tdl::references(&own, &relations))
-                .join()
-                .map_err(|_| "finding references crashed")
-        })?;
-        let found: Vec<_> = found.iter().map(ToString::to_string).collect();
-        assert_eq!(found, ["folder", "folder#v"]);
-        Ok(())
-    })
+    let found: Vec<_> = rewrite.fact_tos().collect();
+    assert_eq!(found, [(&relation("p"), &relation("v"))]);
 }
 
 #[test]
@@ -2012,33 +1996,59 @@ fn depth_case(rewrite: &str) -> String {
     format!("namespace: t\n  r<@identity>: {rewrite}")
 }
 
-fn with_large_stack(test: impl FnOnce() -> TestResult + Send + 'static) -> TestResult {
+fn with_stack(bytes: usize, test: impl FnOnce() -> TestResult + Send + 'static) -> TestResult {
     std::thread::Builder::new()
-        .stack_size(64 * 1024 * 1024)
+        .stack_size(bytes)
         .spawn(test)?
         .join()
         .map_err(|_| "the test panicked")?
 }
 
-#[test]
-fn the_depth_limit_holds_for_levels_and_for_parentheses() -> TestResult {
-    with_large_stack(depth_limits)
+fn depth_of(levels: usize) -> TestResult<RewriteDepth> {
+    RewriteDepth::new(levels).ok_or_else(|| format!("{levels} is past the upper limit").into())
 }
 
-fn depth_limits() -> TestResult {
+#[test]
+fn the_deepest_setting_fits_a_small_stack() -> TestResult {
+    with_stack(2 * 1024 * 1024, || {
+        let settings = Settings {
+            depth: RewriteDepth::MAX,
+            ..Settings::default()
+        };
+        assert!(tdl::parse_with(&depth_case(&grouped(200_000)), settings).is_err());
+        tdl::parse_with(&depth_case(&grouped(DEEPEST)), settings)?;
+        tdl::parse_with(&right_grouped(DEEPEST), settings)?;
+        let union = (1..DEEPEST).fold(This, |rewrite, _| Union(nonempty![rewrite]));
+        let namespace = Namespace::with_depth(
+            vec![(relation("r"), union, vec![Constraint::Identity])],
+            RewriteDepth::MAX,
+        )?;
+        let renamed: Named = namespace.map(Clone::clone, Clone::clone)?;
+        assert_eq!(
+            renamed.rewrite(&relation("r")),
+            namespace.rewrite(&relation("r"))
+        );
+        assert_eq!(namespace.names(), [&relation("r")]);
+        assert!(!format!("{namespace:?}").is_empty());
+        Ok(())
+    })
+}
+
+#[test]
+fn the_depth_limit_holds_for_levels_and_for_parentheses() -> TestResult {
     const AT: usize = "  r<@identity>: ".len();
     for settings in [
         Settings::default(),
         Settings {
-            depth: 7,
+            depth: depth_of(7)?,
             ..Settings::default()
         },
         Settings {
-            depth: 3 * DEFAULT_REWRITE_DEPTH,
+            depth: depth_of(DEEPEST / 2)?,
             ..Settings::default()
         },
     ] {
-        let depth = settings.depth;
+        let depth = settings.depth.levels();
         let parse = |text: &str| tdl::parse_with(text, settings);
         parse(&depth_case(&chain(depth)))?;
         let Problems(errors) = parse(&depth_case(&chain(depth + 1)))
@@ -2068,10 +2078,10 @@ fn depth_limits() -> TestResult {
         );
         assert_eq!(error.place, place(2, AT + depth + 1));
     }
-    assert_eq!(Settings::default().depth, DEFAULT_REWRITE_DEPTH);
-    let groups = vec!["(this)"; DEFAULT_REWRITE_DEPTH + 1].join(" | ");
+    assert_eq!(Settings::default().depth.levels(), DEEPEST);
+    let groups = vec!["(this)"; DEEPEST + 1].join(" | ");
     one(&depth_case(&groups))?;
-    let wide = vec!["this"; 10 * DEFAULT_REWRITE_DEPTH].join(" | ");
+    let wide = vec!["this"; 10 * DEEPEST].join(" | ");
     one(&depth_case(&wide))?;
     Ok(())
 }
@@ -2086,21 +2096,20 @@ fn the_depth_limit_counts_every_kind_of_level() -> TestResult {
         }
         rewrite
     };
-    one(&depth_case(&nested(DEFAULT_REWRITE_DEPTH)))?;
-    let error = only(&depth_case(&nested(DEFAULT_REWRITE_DEPTH + 1)))?;
+    one(&depth_case(&nested(DEEPEST)))?;
+    let error = only(&depth_case(&nested(DEEPEST + 1)))?;
     assert!(
         matches!(error.kind, ErrorKind::Namespace(NamespaceError::TooDeep(_))),
         "{error}"
     );
     assert_eq!(error.place, place(2, "  r<@identity>: this |".len()));
-    let settings = Settings {
-        depth: DEFAULT_REWRITE_DEPTH + 10,
+    let shallow = Settings {
+        depth: depth_of(DEEPEST - 10)?,
         ..Settings::default()
     };
-    let errors = tdl::parse_with(&depth_case(&nested(DEFAULT_REWRITE_DEPTH + 2)), settings)
-        .map(|_| ())
-        .err();
-    assert!(errors.is_none(), "{errors:?}");
+    let past_shallow = depth_case(&nested(DEEPEST - 8));
+    assert!(tdl::parse_with(&past_shallow, shallow).is_err());
+    one(&past_shallow)?;
     Ok(())
 }
 
@@ -2458,37 +2467,26 @@ fn the_printer_prints_references_it_doesnt_check() -> TestResult {
 
 #[test]
 fn the_printer_prints_a_rewrite_past_the_depth_limit() -> TestResult {
-    let at_limit = parsed(&depth_case(&chain(DEFAULT_REWRITE_DEPTH)))?;
+    let at_limit = parsed(&depth_case(&chain(DEEPEST)))?;
     let printed = print(&at_limit);
     assert!(same(&parsed(&printed)?, &at_limit));
     let mut right = This;
-    for _ in 1..DEFAULT_REWRITE_DEPTH {
+    for _ in 1..DEEPEST {
         right = exclusion(This, right);
     }
-    let with = |rewrite: Rewrite<RelationName>| -> TestResult<NamespaceDocument> {
-        Ok(NamespaceDocument {
-            namespace: namespace_name("t"),
-            relations: Namespace::with_depth(
-                vec![(relation("r"), rewrite, vec![Constraint::Identity])],
-                2 * DEFAULT_REWRITE_DEPTH,
-            )?,
-        })
-    };
-    let printed = print(&[with(right.clone())?]);
-    parsed(&printed)?;
-    let past = print(&[with(exclusion(This, right))?]);
-    assert_eq!(past, right_grouped(DEFAULT_REWRITE_DEPTH + 1));
-    assert!(tdl::parse(&past).is_err());
-    let deeper = Settings {
-        depth: DEFAULT_REWRITE_DEPTH + 1,
+    let documents = vec![NamespaceDocument {
+        namespace: namespace_name("t"),
+        relations: Namespace::new(vec![(relation("r"), right, vec![Constraint::Identity])])?,
+    }];
+    let printed = print(&documents);
+    assert_eq!(printed, right_grouped(DEEPEST));
+    assert!(same(&parsed(&printed)?, &documents));
+    let shallow = Settings {
+        depth: depth_of(DEEPEST / 2)?,
         ..Settings::default()
     };
-    let documents =
-        tdl::parse_with(&depth_case(&chain(DEFAULT_REWRITE_DEPTH + 1)), deeper)?.namespaces;
-    let printed = print(&documents);
-    assert!(tdl::parse(&printed).is_err());
-    let again = tdl::parse_with(&printed, deeper)?.namespaces;
-    assert!(same(&again, &documents));
+    assert!(tdl::parse_with(&printed, shallow).is_err());
+    assert!(tdl::parse_with(&print(&at_limit), shallow).is_err());
     Ok(())
 }
 
@@ -2499,40 +2497,6 @@ fn right_grouped(levels: usize) -> String {
         "this ! (".repeat(groups),
         ")".repeat(groups)
     )
-}
-
-#[test]
-fn a_rewrite_a_million_deep_prints_without_a_crash() -> TestResult {
-    const LEVELS: usize = 1_000_000;
-    std::thread::Builder::new()
-        .stack_size(1024 * 1024 * 1024)
-        .spawn(|| -> TestResult {
-            let mut rewrite = This;
-            for _ in 1..LEVELS {
-                rewrite = exclusion(This, rewrite);
-            }
-            let document = NamespaceDocument {
-                namespace: namespace_name("t"),
-                relations: Namespace::with_depth(
-                    vec![(relation("r"), rewrite, vec![Constraint::Identity])],
-                    usize::MAX,
-                )?,
-            };
-            let printed = std::thread::scope(|scope| {
-                scope
-                    .spawn(|| print(std::slice::from_ref(&document)))
-                    .join()
-                    .map_err(|_| "printing crashed")
-            })?;
-            assert!(
-                printed == right_grouped(LEVELS),
-                "printed {} bytes",
-                printed.len()
-            );
-            Ok(())
-        })?
-        .join()
-        .map_err(|_| "the test panicked")?
 }
 
 fn printed_at(bytes: usize) -> String {
@@ -2590,7 +2554,7 @@ fn small(at: usize) -> BoxedStrategy<Rewrite<RelationName>> {
 }
 
 fn deep(at: usize) -> BoxedStrategy<Rewrite<RelationName>> {
-    let levels = prop_oneof![Just(DEFAULT_REWRITE_DEPTH - 1), 0..DEFAULT_REWRITE_DEPTH];
+    let levels = prop_oneof![Just(DEEPEST - 1), 0..DEEPEST];
     (leaf(at), levels)
         .prop_flat_map(move |(first, levels)| {
             vec((0..5u8, leaf(at)), levels).prop_map(move |spine| {
@@ -2822,7 +2786,7 @@ fn a_long_chain_of_operators_is_refused_without_a_crash() -> TestResult {
         matches!(error.kind, ErrorKind::Namespace(NamespaceError::TooDeep(_))),
         "{error}"
     );
-    assert_eq!(error.place, place(3, 5 + 2 * DEFAULT_REWRITE_DEPTH));
+    assert_eq!(error.place, place(3, 5 + 2 * DEEPEST));
     let groups = 1_000_000;
     let error = only(&format!(
         "namespace: t\n  a<@identity>: {}",

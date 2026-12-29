@@ -56,6 +56,17 @@ impl<T> NonEmpty<T> {
         NonEmpty(self.0.into_iter().map(f).collect())
     }
 
+    pub(crate) fn items_mut(&mut self) -> &mut [T] {
+        &mut self.0
+    }
+
+    pub(crate) fn try_map_ref<U, E>(
+        &self,
+        f: impl FnMut(&T) -> Result<U, E>,
+    ) -> Result<NonEmpty<U>, E> {
+        Ok(NonEmpty(self.0.iter().map(f).collect::<Result<_, _>>()?))
+    }
+
     pub fn try_map<U, E>(self, f: impl FnMut(T) -> Result<U, E>) -> Result<NonEmpty<U>, E> {
         Ok(NonEmpty(
             self.0.into_iter().map(f).collect::<Result<_, _>>()?,

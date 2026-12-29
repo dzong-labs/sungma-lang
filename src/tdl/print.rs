@@ -157,3 +157,26 @@ fn as_printed(mut rewrite: &Rewrite<RelationName>) -> &Rewrite<RelationName> {
     }
     rewrite
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_rewrite_a_million_deep_prints_without_a_crash() {
+        const LEVELS: usize = 1_000_000;
+        let mut rewrite = Rewrite::This;
+        for _ in 1..LEVELS {
+            rewrite = Rewrite::Exclusion(Box::new(Rewrite::This), Box::new(rewrite));
+        }
+        let mut printed = String::new();
+        expression(&mut printed, &rewrite);
+        let groups = LEVELS - 2;
+        let expected = format!(
+            "{}this ! this{}",
+            "this ! (".repeat(groups),
+            ")".repeat(groups)
+        );
+        assert!(printed == expected, "printed {} bytes", printed.len());
+    }
+}

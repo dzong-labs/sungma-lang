@@ -27,10 +27,11 @@ Rewrites and namespaces are generic over how relations and namespaces are named,
 - A cycle of computed subjectsets comes back to its relation without reading a fact, so it can never establish a membership. A cycle through a fact-to-subjectset reads a fact at each step, so it's left to evaluation.
 - A namespace may declare no relations. Its resources are then only subjects of facts in other namespaces, as a `user` type is in other ReBAC models.
 - Checking is linear in the size of a namespace, taking hashing as constant, plus `p log p` to sort `p` problems, since namespaces are untrusted input. Each rewrite is walked a fixed number of times, and a cycle's shortest path is searched for only within its own strongly connected component.
-- The depth check stops at the limit and the cycle search keeps its own stack, so neither overflows the call stack on a deeper tree or a long chain. Dropping, cloning, comparing, renaming or listing the names of a tree recurses to its full depth.
-- A rename asks for each distinct name once, and gives every reference the same answer. A rename that would answer differently on a second call can't leave a reference dangling. A rename keeps each rewrite's shape, and one that gives two relations one name is refused.
+- The depth check stops at the limit and the cycle search keeps its own stack, so neither overflows the call stack on a deeper tree or a long chain. Cloning, comparing, renaming or listing the names of a tree recurses to its full depth. Dropping one keeps a stack of its own, so a tree built in code and refused for its depth can't overflow the call stack.
+- A depth limit is a `RewriteDepth`, which is at most 100, so no namespace holds a deeper tree. In a debug build, a parse or a rename at the limit fits a 2 MiB thread stack.
+- A rename asks for each distinct name once, and gives every reference the same answer. A rename that would answer differently on a second call can't leave a reference dangling. A rename keeps each rewrite's shape. One that gives two relations one name, or two namespaces one name, is refused, since it could declare a relation or a constraint twice, or make two namespaces one. This covers relations named only in a constraint or a fact-to-subjectset.
 - `references` answers for a namespace's references to itself. It asks the caller whether another namespace declares a relation, and leaves a namespace the caller doesn't know to be checked elsewhere.
-- `references` stops at the number of problems the caller sets, since there can be one for each constraint times each relation followed.
+- `references` stops at the number of problems the caller sets, since there can be one for each constraint times each relation followed. The number is at least one. A list cut short holds that many problems and then `TooManyProblems`, at the relation of the first one left out.
 - `own_references` is `references` when the caller knows no other namespace, and is linear.
 - `namespaces_of_referenced_relations` lists the namespaces whose relations `references` checks. A plain resource constraint adds its namespace only when a fact-to-subjectset follows the relation that has it.
 
@@ -39,7 +40,7 @@ Rewrites and namespaces are generic over how relations and namespaces are named,
 - Parsing is linear in the length of a document: one pass lexes it, one parses it, and each namespace gets the linear checks.
 - A character no token starts with joins the name it's written against, so a malformed name is refused whole.
 - A rewrite is parsed from its own relation's lexemes only, so the next relation reads as the end.
-- The depth limit is held while the tree is built, and parentheses are counted apart from levels, since they add no level to the tree. No rewrite, however long, builds a deeper tree or recurses deeper than the limit. The parser and the depth check recurse up to the limit, so a limit past the default needs a stack to match.
+- The depth limit is held while the tree is built, and parentheses are counted apart from levels, since they add no level to the tree. No rewrite, however long, builds a deeper tree or recurses deeper than the limit.
 - A relation that fails is still declared, with constraints that agree with its rewrite, so the namespace reports nothing more about it.
 - A namespace's checks run after its syntax errors, so errors are put in document order as they arrive. One more than the cap is held, to show it was passed, and reading stops at the next header.
 - Under a theory whose name failed, names are checked as written and kept unchecked. The document is refused, so they never leave the parser. Only as much of the failed name is kept as a quote can show, since it's copied before every name under it.

@@ -10,7 +10,7 @@ use thiserror::Error;
 
 use crate::{
     name::{MAX_QUOTE_BYTES, NameError, NamespaceName, RelationName, quote},
-    namespace::{Constraint, DEFAULT_REWRITE_DEPTH, IDENTITY, Namespace, Problem},
+    namespace::{Constraint, IDENTITY, Namespace, Problem, RewriteDepth},
     problems::Problems,
     rewrite::Rewrite,
 };
@@ -29,14 +29,14 @@ pub type NamedConstraint = Constraint<NamespaceName, RelationName>;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct Settings {
-    pub depth: usize,
+    pub depth: RewriteDepth,
     pub errors: usize,
 }
 
 impl Default for Settings {
     fn default() -> Self {
         Self {
-            depth: DEFAULT_REWRITE_DEPTH,
+            depth: RewriteDepth::default(),
             errors: DEFAULT_MAX_ERRORS,
         }
     }
@@ -293,7 +293,7 @@ impl Theory {
 struct Reader<'l, 'a> {
     text: &'a str,
     cursor: Cursor<'l, 'a>,
-    depth: usize,
+    depth: RewriteDepth,
     cap: usize,
     errors: Vec<TdlError>,
     warnings: Vec<Warning>,
@@ -638,10 +638,15 @@ impl<'a> Reader<'_, 'a> {
     ) -> Option<Rewrite<RelationName>> {
         let start = self.cursor.at;
         self.recover();
-        Parser::within(self.cursor.lexemes, start, self.cursor.at, self.depth)
-            .parse()
-            .map_err(|failure| self.push(Some(namespace), Some(name.as_str()), failure))
-            .ok()
+        Parser::within(
+            self.cursor.lexemes,
+            start,
+            self.cursor.at,
+            self.depth.levels(),
+        )
+        .parse()
+        .map_err(|failure| self.push(Some(namespace), Some(name.as_str()), failure))
+        .ok()
     }
 
     fn warn(&mut self, namespace: Option<&NamespaceName>, place: Place, kind: WarningKind) {
