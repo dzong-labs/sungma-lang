@@ -1,7 +1,3 @@
-//! TDL's tokens and its rewrite grammar: the lexer every document is read
-//! with, the parser for one relation's rewrite, and the kinds of problem a
-//! document is refused with.
-
 use thiserror::Error;
 
 use crate::{
@@ -17,8 +13,6 @@ pub enum ErrorKind {
     ByteOrderMark,
     #[error("a document declares no namespace")]
     NoNamespace,
-    /// A document given where one namespace is expected, such as a
-    /// namespace write or a stored version, that declares more.
     #[error("a document here declares one namespace, not {0}")]
     ManyNamespaces(usize),
     #[error("theory '{0}' declares no namespace")]
@@ -32,7 +26,6 @@ pub enum ErrorKind {
         found: String,
         expected: &'static str,
     },
-    /// Parentheses grouped deeper than the depth limit, which it carries.
     #[error("parentheses nest more than {0} deep")]
     TooManyParentheses(usize),
     #[error(transparent)]
@@ -45,7 +38,6 @@ pub enum ErrorKind {
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(crate) enum Token {
-    /// The keyword `this`.
     This,
     Name,
     Open,
@@ -55,18 +47,12 @@ pub(crate) enum Token {
     Intersection,
     Exclusion,
     Colon,
-    /// `<`, which opens a relation's constraints.
     Less,
-    /// `>`, which closes them.
     Greater,
-    /// A character no token starts with, such as the `@`, `#` and `.` that
-    /// only appear inside a name or a constraint.
     Unknown,
     End,
 }
 
-/// Where a lexeme starts: its line, and its column counting characters from
-/// 1.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, PartialOrd, Ord)]
 pub struct Place {
     pub line: usize,
@@ -78,7 +64,6 @@ pub(crate) struct Lexeme<'a> {
     pub(crate) token: Token,
     pub(crate) text: &'a str,
     pub(crate) place: Place,
-    /// The byte offsets of `text` in what was lexed.
     pub(crate) start: usize,
     pub(crate) end: usize,
 }
@@ -92,9 +77,6 @@ impl Lexeme<'_> {
     }
 }
 
-/// A document's lexemes, ending in [`Token::End`]. Whitespace, line breaks
-/// included, only separates them, and `//` starts a comment to the end of
-/// its line.
 pub(crate) fn lex(text: &str) -> Vec<Lexeme<'_>> {
     let mut lexemes = Vec::new();
     let mut chars = text.char_indices().peekable();
@@ -169,20 +151,14 @@ pub(crate) fn lex(text: &str) -> Vec<Lexeme<'_>> {
     lexemes
 }
 
-/// What a term starts with.
 const TERM: &str = "'this', a relation name or '('";
 
-/// A syntax error's place and kind.
 pub(crate) type Failure = (Option<Place>, ErrorKind);
 
 type Node = Rewrite<RelationName>;
 
-/// A node and how many levels deep it nests: a leaf is one level, and a
-/// run of `|` or `&`, or one `!`, adds one.
-type Leveled = (Node, usize);
+type NodeAndLevel = (Node, usize);
 
-/// A place in a document's lexemes, read up to `end`: the lexeme there reads
-/// as the end, whatever it is.
 pub(crate) struct Cursor<'l, 'a> {
     pub(crate) lexemes: &'l [Lexeme<'a>],
     pub(crate) at: usize,
@@ -219,11 +195,6 @@ impl<'l, 'a> Cursor<'l, 'a> {
     }
 }
 
-/// Recursive descent over the rewrite grammar, one function per level.
-///
-/// The parser holds the tree it builds to the depth limit as it builds it,
-/// and its parentheses too, so no rewrite, however long, builds a tree
-/// deeper than the limit or recurses deeper than it.
 pub(crate) struct Parser<'l, 'a> {
     cursor: Cursor<'l, 'a>,
     groups: usize,
@@ -231,9 +202,6 @@ pub(crate) struct Parser<'l, 'a> {
 }
 
 impl<'l, 'a> Parser<'l, 'a> {
-    /// A parser for the rewrite from lexeme `start` up to lexeme `end`,
-    /// nesting at most `depth` levels and grouping at most `depth`
-    /// parentheses.
     pub(crate) fn within(
         lexemes: &'l [Lexeme<'a>],
         start: usize,
@@ -247,7 +215,6 @@ impl<'l, 'a> Parser<'l, 'a> {
         }
     }
 
-    /// A whole rewrite, then the end.
     pub(crate) fn parse(mut self) -> Result<Rewrite<RelationName>, Failure> {
         let (rewrite, _) = self.union()?;
         let next = self.cursor.peek();
@@ -257,8 +224,7 @@ impl<'l, 'a> Parser<'l, 'a> {
         Ok(rewrite)
     }
 
-    /// `level`, refused at `place` when it's past the depth limit.
-    fn level(&self, level: usize, place: Place) -> Result<usize, Failure> {
+    fn check_level(&self, level: usize, place: Place) -> Result<usize, Failure> {
         if level > self.depth {
             let kind = ErrorKind::Namespace(NamespaceError::TooDeep(self.depth));
             return Err((Some(place), kind));
@@ -266,21 +232,20 @@ impl<'l, 'a> Parser<'l, 'a> {
         Ok(level)
     }
 
-    fn union(&mut self) -> Result<Leveled, Failure> {
+    fn union(&mut self) -> Result<NodeAndLevel, Failure> {
         self.run(Token::Union, Self::intersection, Rewrite::Union)
     }
 
-    fn intersection(&mut self) -> Result<Leveled, Failure> {
+    fn intersection(&mut self) -> Result<NodeAndLevel, Failure> {
         self.run(Token::Intersection, Self::exclusion, Rewrite::Intersection)
     }
 
-    /// A run of one operator, as one node with an operand for each term.
     fn run(
         &mut self,
         operator: Token,
-        operand: fn(&mut Self) -> Result<Leveled, Failure>,
+        operand: fn(&mut Self) -> Result<NodeAndLevel, Failure>,
         node: fn(NonEmpty<Rewrite<RelationName>>) -> Rewrite<RelationName>,
-    ) -> Result<Leveled, Failure> {
+    ) -> Result<NodeAndLevel, Failure> {
         let (first, mut deepest) = operand(self)?;
         let place = self.cursor.peek().place;
         if self.cursor.peek().token != operator {
@@ -293,22 +258,22 @@ impl<'l, 'a> Parser<'l, 'a> {
             deepest = deepest.max(level);
             rest.push(next);
         }
-        let level = self.level(deepest + 1, place)?;
+        let level = self.check_level(deepest + 1, place)?;
         Ok((node(NonEmpty::with_rest(first, rest)), level))
     }
 
-    fn exclusion(&mut self) -> Result<Leveled, Failure> {
+    fn exclusion(&mut self) -> Result<NodeAndLevel, Failure> {
         let (mut base, mut level) = self.term()?;
         while self.cursor.peek().token == Token::Exclusion {
             let operator = self.cursor.next();
             let (excluded, beside) = self.term()?;
-            level = self.level(level.max(beside) + 1, operator.place)?;
+            level = self.check_level(level.max(beside) + 1, operator.place)?;
             base = Rewrite::Exclusion(Box::new(base), Box::new(excluded));
         }
         Ok((base, level))
     }
 
-    fn term(&mut self) -> Result<Leveled, Failure> {
+    fn term(&mut self) -> Result<NodeAndLevel, Failure> {
         let lexeme = self.cursor.next();
         let leaf = match lexeme.token {
             Token::This => Rewrite::This,
@@ -329,10 +294,9 @@ impl<'l, 'a> Parser<'l, 'a> {
             }
             _ => return Err(syntax(lexeme, TERM)),
         };
-        Ok((leaf, self.level(1, lexeme.place)?))
+        Ok((leaf, self.check_level(1, lexeme.place)?))
     }
 
-    /// Whether the `(` just read opens `(factset, computed)`.
     fn peek_is_fact_to(&self) -> bool {
         matches!(
             self.cursor.lexemes.get(self.cursor.at..self.cursor.end),
@@ -382,7 +346,6 @@ pub(crate) fn syntax(lexeme: Lexeme<'_>, expected: &'static str) -> Failure {
     (Some(lexeme.place), ErrorKind::Syntax { found, expected })
 }
 
-/// A name token as a relation name, refused at its place if it isn't one.
 pub(crate) fn relation(lexeme: Lexeme<'_>) -> Result<RelationName, Failure> {
     lexeme
         .text

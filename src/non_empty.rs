@@ -1,20 +1,8 @@
-//! A list with at least one item, so code that needs one can't be handed
-//! none.
-
 use std::{num::NonZeroUsize, ops::Deref, slice, vec};
 
-/// A list with at least one item. It derefs to a slice, so it reads like
-/// one, and every way to build it keeps at least one item.
 #[derive(Clone, PartialEq, Eq, Hash, Debug)]
 pub struct NonEmpty<T>(Vec<T>);
 
-/// `nonempty![a, b]` builds a [`NonEmpty`] from at least one item, so an
-/// empty list doesn't compile. `nonempty![item; n]` repeats an item `n`
-/// times, where `n` is a constant, so a count of 0 doesn't compile either:
-///
-/// ```compile_fail
-/// let none = sungma_lang::nonempty![1; 0];
-/// ```
 #[macro_export]
 macro_rules! nonempty {
     ($item:expr; $count:expr) => {
@@ -29,7 +17,6 @@ macro_rules! nonempty {
 }
 
 impl<T> NonEmpty<T> {
-    /// `None` when `items` is empty.
     pub fn new(items: Vec<T>) -> Option<Self> {
         (!items.is_empty()).then_some(Self(items))
     }
@@ -38,7 +25,6 @@ impl<T> NonEmpty<T> {
         Self(vec![item])
     }
 
-    /// `item`, `count` times.
     pub fn repeat(item: T, count: NonZeroUsize) -> Self
     where
         T: Clone,
@@ -46,7 +32,6 @@ impl<T> NonEmpty<T> {
         Self(vec![item; count.get()])
     }
 
-    /// `first` followed by `rest`.
     pub fn with_rest(first: T, rest: Vec<T>) -> Self {
         let mut items = Vec::with_capacity(rest.len() + 1);
         items.push(first);
@@ -54,7 +39,6 @@ impl<T> NonEmpty<T> {
         Self(items)
     }
 
-    /// The first item, and the items after it.
     #[expect(
         clippy::indexing_slicing,
         reason = "a NonEmpty holds at least one item"
@@ -64,7 +48,6 @@ impl<T> NonEmpty<T> {
         (&first[0], rest)
     }
 
-    /// Adds `other`'s items after these.
     pub fn append(&mut self, other: Self) {
         self.0.extend(other.0);
     }
@@ -73,7 +56,6 @@ impl<T> NonEmpty<T> {
         NonEmpty(self.0.into_iter().map(f).collect())
     }
 
-    /// Like [`NonEmpty::map`], stopping at the first error.
     pub fn try_map<U, E>(self, f: impl FnMut(T) -> Result<U, E>) -> Result<NonEmpty<U>, E> {
         Ok(NonEmpty(
             self.0.into_iter().map(f).collect::<Result<_, _>>()?,

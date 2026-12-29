@@ -1,6 +1,3 @@
-//! TDL documents: parsed, checked whole, and printed back. The grammar
-//! cases in `grammar` are the oracle for rewrites.
-
 mod grammar;
 
 use std::time::{Duration, Instant};
@@ -23,8 +20,6 @@ use sungma_lang::{
 
 use grammar::{DECLARED, exclusion, fact_to, intersection, name, union};
 
-/// The size the hostile documents are built to: far past any written
-/// document. The parser has no size limit of its own.
 const LARGE: usize = 2 * 1024 * 1024;
 
 type TestResult<T = ()> = Result<T, Box<dyn std::error::Error + Send + Sync>>;
@@ -45,7 +40,6 @@ fn refused(text: &str) -> TestResult<Vec<TdlError>> {
     }
 }
 
-/// The one error a document is refused with.
 fn only(text: &str) -> TestResult<TdlError> {
     match <[TdlError; 1]>::try_from(refused(text)?) {
         Ok([error]) => Ok(error),
@@ -53,7 +47,6 @@ fn only(text: &str) -> TestResult<TdlError> {
     }
 }
 
-/// The one namespace a document declares.
 fn one(text: &str) -> TestResult<NamespaceDocument> {
     match <[NamespaceDocument; 1]>::try_from(parsed(text)?) {
         Ok([document]) => Ok(document),
@@ -71,7 +64,6 @@ fn namespace_name(name: &str) -> NamespaceName {
     NamespaceName::new_unchecked(name)
 }
 
-/// The full names of a document's namespaces, in document order.
 fn names(documents: &[NamespaceDocument]) -> Vec<&str> {
     documents
         .iter()
@@ -79,8 +71,6 @@ fn names(documents: &[NamespaceDocument]) -> Vec<&str> {
         .collect()
 }
 
-/// A namespace's relations, sorted by name, so namespaces compare by what
-/// they declare.
 fn sorted(relations: &Named) -> Vec<(RelationName, Rewrite<RelationName>)> {
     let mut relations: Vec<_> = relations
         .relations()
@@ -90,7 +80,6 @@ fn sorted(relations: &Named) -> Vec<(RelationName, Rewrite<RelationName>)> {
     relations
 }
 
-/// A namespace's relations with their constraints, both sorted.
 fn declared(relations: &Named) -> Vec<(RelationName, Rewrite<RelationName>, Vec<NamedConstraint>)> {
     let mut declared: Vec<_> = relations
         .relations()
@@ -104,7 +93,6 @@ fn declared(relations: &Named) -> Vec<(RelationName, Rewrite<RelationName>, Vec<
     declared
 }
 
-/// The rewrite of relation `name` in a namespace.
 fn rewrite_of(document: &NamespaceDocument, name: &str) -> TestResult<Rewrite<RelationName>> {
     let rewrite = document.relations.rewrite(&relation(name));
     Ok(rewrite
@@ -112,8 +100,6 @@ fn rewrite_of(document: &NamespaceDocument, name: &str) -> TestResult<Rewrite<Re
         .ok_or("the relation is declared")?)
 }
 
-/// Each constraint of relation `name`, as a document writes it with full
-/// names, sorted.
 fn constraints_of(document: &NamespaceDocument, name: &str) -> Vec<String> {
     let mut constraints: Vec<_> = document
         .relations
@@ -133,7 +119,6 @@ fn print(documents: &[NamespaceDocument]) -> String {
     tdl::print(&namespaces)
 }
 
-/// Whether two parses declare the same namespaces, in any order.
 fn same(one: &[NamespaceDocument], other: &[NamespaceDocument]) -> bool {
     let view = |documents: &[NamespaceDocument]| {
         let mut view: Vec<_> = documents
@@ -150,20 +135,14 @@ fn place(line: usize, column: usize) -> Option<Place> {
     Some(Place { line, column })
 }
 
-// The grammar, case by case.
+const LINE_OF_R: usize = DECLARED.len() + 2;
 
-/// The line relation `r` is on in a [`grammar_case`].
-const LINE: usize = DECLARED.len() + 2;
-
-/// Whether an expression's text holds the keyword `this`.
 fn mentions_this(expression: &str) -> bool {
     expression
         .split(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
         .any(|word| word == "this")
 }
 
-/// Relation `r`'s signature for `expression`: taking identities when it
-/// reads `this`.
 fn signature(expression: &str) -> &'static str {
     if mentions_this(expression) {
         "  r<@identity>: "
@@ -172,9 +151,6 @@ fn signature(expression: &str) -> &'static str {
     }
 }
 
-/// A document whose namespace `t` declares every relation in [`DECLARED`]
-/// taking identities, then relation `r` with `expression`, last and on line
-/// [`LINE`], with nothing after it.
 fn grammar_case(expression: &str) -> String {
     let declared: String = DECLARED
         .iter()
@@ -219,7 +195,7 @@ fn every_invalid_form_is_refused_where_it_goes_wrong() -> TestResult {
         let error = only(&grammar_case(expression))?;
         assert_eq!(error.namespace.as_deref(), Some("t"), "{expression}");
         assert_eq!(error.relation.as_deref(), Some("r"), "{expression}");
-        let at = place(LINE, column + signature(expression).len());
+        let at = place(LINE_OF_R, column + signature(expression).len());
         assert_eq!(error.place, at, "{expression}");
         assert_eq!(
             error.kind.to_string(),
@@ -234,7 +210,7 @@ fn every_invalid_form_is_refused_where_it_goes_wrong() -> TestResult {
 fn a_reserved_or_overlong_name_is_refused_where_it_appears() -> TestResult {
     for (expression, column) in grammar::reserved() {
         let error = only(&grammar_case(&expression))?;
-        let at = place(LINE, column + signature(&expression).len());
+        let at = place(LINE_OF_R, column + signature(&expression).len());
         assert_eq!(error.place, at, "{expression}");
         assert!(
             matches!(
@@ -247,8 +223,6 @@ fn a_reserved_or_overlong_name_is_refused_where_it_appears() -> TestResult {
     Ok(())
 }
 
-/// A name followed by `:` or `<` starts the next relation, so the rewrite
-/// before it ends there, empty.
 #[test]
 fn a_relation_inside_a_rewrite_ends_it() -> TestResult {
     for expression in ["a:b", "a<b"] {
@@ -264,9 +238,6 @@ fn a_relation_inside_a_rewrite_ends_it() -> TestResult {
     Ok(())
 }
 
-// Documents.
-
-/// Sungma's own model, as `docs/specs/theory-documents.md` writes it.
 const SAMPLE: &str = "theory: sungma
 
 // The deployment, one resource: sungma.root:sungma
@@ -438,7 +409,6 @@ fn a_rewrite_can_start_on_the_next_line_and_wrap() -> TestResult {
     Ok(())
 }
 
-/// `drive`'s `file` and `folder`, as the namespace fixtures declare them.
 const DRIVE: &str = "theory: drive
 
 // Files sit in folders, and a file's viewers include its folder's.
@@ -479,7 +449,6 @@ fn comments_change_nothing() -> TestResult {
             "editor<..group#member, @identity>: this | owner",
             "editor<@identity, // who\n    ..group#member>: this // first\n    | owner",
         );
-    // At the end of a `theory:` line.
     let commented = commented.replacen("theory: drive\n", "theory: drive // the drive\n", 1);
     assert!(commented.starts_with("theory: drive // the drive\n"));
     let commented = parsed(&format!("// top\n{commented}// last"))?;
@@ -645,9 +614,6 @@ fn namespace_checks_apply_to_each_namespace() -> TestResult {
 
 #[test]
 fn a_reference_to_another_namespace_isnt_checked() -> TestResult {
-    // In the document or not, either order, by constraint or by a
-    // fact-to-subjectset, whether the other namespace declares the relation
-    // or not.
     for text in [
         "namespace: a
   r<b#m>
@@ -697,7 +663,6 @@ namespace: b
     ] {
         parsed(text)?;
     }
-    // A namespace of the same name in another theory is another namespace.
     parsed(
         "theory: t
 namespace: a
@@ -723,7 +688,6 @@ namespace: b
         error.kind.to_string(),
         "relation 'r' has constraint 'a#x', whose namespace doesn't declare its relation"
     );
-    // Under a theory, its own namespace is named without the prefix.
     let error = only(
         "theory: t
 namespace: folder
@@ -738,7 +702,6 @@ namespace: folder
         error.kind.to_string(),
         "relation 'v' follows 'viewer', which namespace 't.folder' doesn't declare"
     );
-    // A factset naming its own namespace and another checks only its own.
     let error = only(
         "namespace: a
   p<a, b>
@@ -758,8 +721,6 @@ namespace: folder
     )?;
     Ok(())
 }
-
-// References.
 
 fn references_of(document: &NamespaceDocument) -> Vec<String> {
     document
@@ -799,12 +760,10 @@ namespace: folder
             "io.dir#owner",
         ]
     );
-    // A reference to the namespace itself isn't listed.
     assert!(folder.references().is_empty());
     let document = one("namespace: user
 ")?;
     assert!(document.references().is_empty());
-    // Each reference holds its parts, by full name.
     let document = one("theory: t
 namespace: a
   r<b#m>
@@ -836,10 +795,7 @@ fn references_are_found_in_a_rewrite_of_any_depth() -> TestResult {
         rewrite = exclusion(This, rewrite);
     }
     let parent = Constraint::Resource(namespace_name("folder"));
-    // Building, checking and dropping the tree recurses through it, so
-    // they take the larger stack; finding references takes a thread's
-    // usual one.
-    with_stack(move || {
+    with_large_stack(move || {
         let relations = Namespace::with_depth(
             vec![
                 (relation("p"), This, vec![parent]),
@@ -894,12 +850,8 @@ fn pairs_followed_many_times_are_listed_and_reported_once() -> TestResult {
     Ok(())
 }
 
-// Warnings.
-
 type Warned = (usize, usize, Option<String>, String);
 
-/// The warnings of an accepted document, as `(line, column, namespace,
-/// message)`.
 fn warnings(text: &str) -> TestResult<Vec<Warned>> {
     let parsed = tdl::parse(text).map_err(|errors| format!("refused {text:?}: {errors:?}"))?;
     Ok(parsed
@@ -959,7 +911,6 @@ namespace: empty
             ),
         ]
     );
-    // `..` outside any theory changes nothing.
     assert_eq!(
         warnings("namespace: a\n  r<@identity, ..a#r, ..b>\n")?,
         [
@@ -977,7 +928,6 @@ namespace: empty
             ),
         ]
     );
-    // A warning reads with its place and namespace.
     let warning = tdl::parse("namespace: a\n")?
         .warnings
         .into_iter()
@@ -987,9 +937,7 @@ namespace: empty
         warning.to_string(),
         "line 1, column 1: namespace 'a': namespace 'a' declares no relations"
     );
-    // A refused document gives errors, not warnings.
     refused("namespace: a\nnamespace: b\n  r: x\n")?;
-    // A document with nothing to warn of has no warnings.
     assert!(warnings(DRIVE)?.is_empty());
     assert!(warnings(SAMPLE)?.is_empty());
     assert!(warnings("namespace: a\n  r<@identity, a, a#r>\n")?.is_empty());
@@ -1006,8 +954,6 @@ fn a_constraint_written_with_dots_doesnt_warn() -> TestResult {
     }
     Ok(())
 }
-
-// The theory name.
 
 #[test]
 fn the_theory_prefixes_every_name_in_headers_and_constraints() -> TestResult {
@@ -1052,7 +998,6 @@ namespace: y.z
 ";
     let documents = parsed(text)?;
     assert_eq!(names(&documents), ["a", "b", "c.d", "x.y.z"]);
-    // Printed in any order, they print as written.
     let mut shuffled = parsed(text)?;
     shuffled.reverse();
     shuffled.swap(2, 3);
@@ -1078,15 +1023,12 @@ fn dots_before_a_constraint_name_it_outside_the_theory() -> TestResult {
             "io.file#owner",
         ]
     );
-    // Outside any theory, `..` changes nothing.
     let document = one("namespace: a\n  r<..file, ..io.file#owner>\n")?;
     assert_eq!(constraints_of(&document, "r"), ["file", "io.file#owner"]);
     assert_eq!(
         tdl::constraint("..io.file#owner"),
         tdl::constraint("io.file#owner")
     );
-    // `..` reads only at the start of a constraint, never in a header or
-    // inside a name.
     for (text, quoted) in [
         ("theory: t\nnamespace: a\n  r<a..b>\n", "a..b"),
         ("theory: t\nnamespace: a\n  r<...b>\n", "...b"),
@@ -1126,7 +1068,6 @@ fn a_rewrite_ends_at_the_next_theory_line() -> TestResult {
     };
     assert_eq!(rewrite_of(a, "r")?, union(This, vec![name("s")]));
     assert_eq!(rewrite_of(b, "s")?, This);
-    // A rewrite left open stops at `theory:`, which reads on as a header.
     let error = only("namespace: a\n  r<@identity>: this |\ntheory: t\nnamespace: b\n")?;
     assert_eq!(error.place, place(3, 1));
     assert!(error.to_string().contains("found the end"), "{error}");
@@ -1164,8 +1105,6 @@ fn a_theory_name_is_one_name() -> TestResult {
         let error = only(text)?;
         assert_eq!(error.place, at, "{text:?}: {error}");
     }
-    // Under a theory whose name failed, a namespace name is still checked
-    // as written.
     let error = refused("theory: a..b\nnamespace: 1c\n")?;
     assert_eq!(error.len(), 2, "{error:?}");
     let second = error.get(1).ok_or("one error")?;
@@ -1232,8 +1171,6 @@ namespace: identity
     Ok(())
 }
 
-// Names.
-
 #[test]
 fn names_follow_the_grammar() -> TestResult {
     for text in [
@@ -1264,7 +1201,6 @@ fn names_follow_the_grammar() -> TestResult {
             "{text:?}: {error}"
         );
     }
-    // A name written with spaces is two names.
     let error = only("namespace: a .b")?;
     assert_eq!(error.place, place(1, 14));
     let error = only("namespace: t\n  r<a #b>\n")?;
@@ -1301,8 +1237,6 @@ fn a_malformed_relation_name_is_refused_whole() -> TestResult {
         ("a.b", "b"),
         ("x@y", "y"),
     ] {
-        // The name's tail declared again would be a duplicate, were it
-        // declared from the malformed name.
         for text in [
             format!("namespace: t\n  {written}<@identity>\n"),
             format!("namespace: t\n  {written}<@identity>\n  {tail}<@identity>\n"),
@@ -1466,8 +1400,6 @@ fn the_parser_reads_sungma_s_own_namespaces() -> TestResult {
     Ok(())
 }
 
-// Checks.
-
 #[test]
 fn each_check_refuses_what_it_should() -> TestResult {
     for (text, check) in [
@@ -1513,8 +1445,6 @@ fn each_check_refuses_what_it_should() -> TestResult {
         );
         assert!(error.to_string().contains(check), "{text:?}: {error}");
     }
-    // Cycles through a fact-to-subjectset, and relations sharing a target,
-    // are allowed.
     parsed("namespace: folder\n  parent<folder>\n  viewer<@identity>: this | (parent, viewer)\n")?;
     parsed("namespace: t\n  a<@identity>\n  b: a\n  c: a | b\n")?;
     Ok(())
@@ -1563,7 +1493,6 @@ fn a_constraint_list_can_wrap_and_holds_any_number_of_constraints() -> TestResul
         constraints_of(&wrapped, "owner"),
         ["@identity", "folder", "group#member"]
     );
-    // There's no cap on constraints.
     let many: Vec<_> = (0..100).map(|i| format!("n{i}")).collect();
     let document = one(&format!("namespace: t\n  owner<{}>\n", many.join(", ")))?;
     assert_eq!(constraints_of(&document, "owner").len(), 100);
@@ -1666,8 +1595,6 @@ fn a_relation_whose_rewrite_fails_is_still_declared() -> TestResult {
     Ok(())
 }
 
-// Errors.
-
 #[test]
 fn every_problem_is_reported_in_document_order_once() -> TestResult {
     let text = "namespace: t
@@ -1708,7 +1635,6 @@ fn every_problem_is_reported_in_document_order_once() -> TestResult {
     Ok(())
 }
 
-/// `text`'s errors, with the error cap set to `cap`.
 fn capped(text: &str, cap: usize) -> TestResult<Vec<TdlError>> {
     let settings = Settings {
         errors: cap,
@@ -1747,7 +1673,6 @@ fn a_relation_isnt_read_inside_a_malformed_name() -> TestResult {
     Ok(())
 }
 
-/// `count` relations naming an undeclared one, an error each.
 fn undeclared(count: usize) -> String {
     (0..count)
         .map(|i| format!("  r{i}: undeclared\n"))
@@ -1773,15 +1698,12 @@ fn errors_stop_at_the_cap() -> TestResult {
         last.to_string(),
         "too many errors; the first 50 are reported"
     );
-    // With the cap at 1, two errors report the first and that there were
-    // more.
     let errors = capped("namespace: t\n  a: x\n  b: y\n", 1)?;
     let [first, second] = errors.as_slice() else {
         return Err(format!("expected two errors, got {errors:?}").into());
     };
     assert_eq!(first.relation.as_deref(), Some("a"));
     assert!(too_many(second, 1), "{errors:?}");
-    // As many errors as the cap are all reported, with nothing more.
     for cap in [1, 3, 7] {
         let errors = capped(&format!("namespace: t\n{}", undeclared(cap)), cap)?;
         assert_eq!(errors.len(), cap);
@@ -1791,7 +1713,6 @@ fn errors_stop_at_the_cap() -> TestResult {
                 .all(|error| !matches!(error.kind, ErrorKind::TooManyErrors(_)))
         );
     }
-    // Errors from a later namespace count toward the cap.
     let text = format!(
         "namespace: a\n{}namespace: b\n  r: undeclared\n",
         undeclared(3)
@@ -1799,7 +1720,6 @@ fn errors_stop_at_the_cap() -> TestResult {
     let errors = capped(&text, 3)?;
     assert_eq!(errors.len(), 4);
     assert!(too_many(errors.last().ok_or("no error")?, 3));
-    // Reading stops once past the cap.
     let many: String = (0..10 * DEFAULT_MAX_ERRORS)
         .map(|i| format!("namespace: n{i}\n  r: undeclared\n"))
         .collect();
@@ -1809,10 +1729,6 @@ fn errors_stop_at_the_cap() -> TestResult {
 
 #[test]
 fn errors_past_the_cap_keep_the_earliest_in_document_order() -> TestResult {
-    // Each line is a relation whose constraint list fails, and declares the
-    // relation again: two errors a line, the syntax error found first and
-    // the duplicate found later by the namespace's checks, so errors arrive
-    // out of document order.
     let text = format!("namespace: t\n{}", "  a<\n".repeat(1000));
     for cap in [1, 2, 5, 50] {
         let errors = capped(&text, cap)?;
@@ -1882,8 +1798,6 @@ fn an_error_quotes_a_bounded_and_escaped_cut() -> TestResult {
     let quoted = format!("{}...", "n".repeat(MAX_QUOTE_BYTES - 3));
     assert_eq!(error.relation.as_deref(), Some(quoted.as_str()));
     assert!(matches!(&error.kind, ErrorKind::Name(NameError::TooLong(name, _)) if *name == quoted));
-    // A cut never splits a character: 20 three-byte characters fill 60
-    // bytes, and a 21st leaves no room for the cut mark.
     let wide = "€".repeat(30);
     let error = only(&format!("namespace: {wide}"))?;
     let ErrorKind::Name(NameError::Invalid(name)) = &error.kind else {
@@ -1897,7 +1811,6 @@ fn an_error_quotes_a_bounded_and_escaped_cut() -> TestResult {
     Ok(())
 }
 
-/// Room for an error's text and the few quotes it holds.
 const ERROR_BYTES: usize = 6 * MAX_QUOTE_BYTES;
 
 #[test]
@@ -1987,8 +1900,6 @@ fn a_refused_document_shows_one_error_per_line() -> TestResult {
     Ok(())
 }
 
-// One namespace.
-
 #[test]
 fn parse_one_takes_a_document_of_one_namespace() -> TestResult {
     let document = tdl::parse_one("theory: t\nnamespace: a\n")?;
@@ -2034,12 +1945,8 @@ fn a_constraint_reads_as_written_outside_a_theory() {
     }
 }
 
-// Limits.
-
 #[test]
 fn a_document_has_no_size_limit() -> TestResult {
-    // Request size is the edge's to limit; a stored version is read back
-    // whatever its size.
     let text = format!("{}namespace: t", " ".repeat(2 * LARGE));
     assert_eq!(tdl::parse_one(&text)?.namespace.as_str(), "t");
     Ok(())
@@ -2064,7 +1971,6 @@ fn names_hold_at_their_limits() -> TestResult {
         matches!(error.kind, ErrorKind::Name(NameError::TooLong(..))),
         "{error}"
     );
-    // Under a theory, the limit is on the full name, prefix and all.
     let rest = format!("b.{}", "n".repeat(MAX_NAMESPACE_BYTES - 4));
     assert_eq!(
         one(&format!("theory: a\nnamespace: {rest}"))?
@@ -2094,13 +2000,10 @@ fn names_hold_at_their_limits() -> TestResult {
     Ok(())
 }
 
-/// A rewrite nesting `levels` levels: `this`, then a `! this` for each
-/// level past the first.
 fn chain(levels: usize) -> String {
     format!("this{}", " ! this".repeat(levels - 1))
 }
 
-/// `this` grouped in `groups` parentheses.
 fn grouped(groups: usize) -> String {
     format!("{}this{}", "(".repeat(groups), ")".repeat(groups))
 }
@@ -2109,9 +2012,7 @@ fn depth_case(rewrite: &str) -> String {
     format!("namespace: t\n  r<@identity>: {rewrite}")
 }
 
-/// Parsing recurses once for each level of grouping, so a depth set past
-/// the default needs a larger stack than a test thread's.
-fn with_stack(test: impl FnOnce() -> TestResult + Send + 'static) -> TestResult {
+fn with_large_stack(test: impl FnOnce() -> TestResult + Send + 'static) -> TestResult {
     std::thread::Builder::new()
         .stack_size(64 * 1024 * 1024)
         .spawn(test)?
@@ -2121,7 +2022,7 @@ fn with_stack(test: impl FnOnce() -> TestResult + Send + 'static) -> TestResult 
 
 #[test]
 fn the_depth_limit_holds_for_levels_and_for_parentheses() -> TestResult {
-    with_stack(depth_limits)
+    with_large_stack(depth_limits)
 }
 
 fn depth_limits() -> TestResult {
@@ -2153,7 +2054,6 @@ fn depth_limits() -> TestResult {
             ),
             "{error}"
         );
-        // The `!` that goes past it.
         assert_eq!(error.place, place(2, AT + 5 + 7 * (depth - 1) + 1));
         parse(&depth_case(&grouped(depth)))?;
         let Problems(errors) = parse(&depth_case(&grouped(depth + 1)))
@@ -2169,10 +2069,8 @@ fn depth_limits() -> TestResult {
         assert_eq!(error.place, place(2, AT + depth + 1));
     }
     assert_eq!(Settings::default().depth, DEFAULT_REWRITE_DEPTH);
-    // Closed groups leave the nesting depth.
     let groups = vec!["(this)"; DEFAULT_REWRITE_DEPTH + 1].join(" | ");
     one(&depth_case(&groups))?;
-    // Levels count runs, not operators.
     let wide = vec!["this"; 10 * DEFAULT_REWRITE_DEPTH].join(" | ");
     one(&depth_case(&wide))?;
     Ok(())
@@ -2180,8 +2078,6 @@ fn depth_limits() -> TestResult {
 
 #[test]
 fn the_depth_limit_counts_every_kind_of_level() -> TestResult {
-    // Alternating runs, each nesting the last in parentheses: a level for
-    // each run, a group for each pair of parentheses.
     let nested = |levels: usize| {
         let mut rewrite = "this".to_owned();
         for level in 1..levels {
@@ -2191,8 +2087,6 @@ fn the_depth_limit_counts_every_kind_of_level() -> TestResult {
         rewrite
     };
     one(&depth_case(&nested(DEFAULT_REWRITE_DEPTH)))?;
-    // Past the limit, the levels go past it a group before the
-    // parentheses do.
     let error = only(&depth_case(&nested(DEFAULT_REWRITE_DEPTH + 1)))?;
     assert!(
         matches!(error.kind, ErrorKind::Namespace(NamespaceError::TooDeep(_))),
@@ -2219,8 +2113,6 @@ fn there_is_no_cap_on_relations_or_rewrite_length() -> TestResult {
     one(&depth_case(&long))?;
     Ok(())
 }
-
-// Printing.
 
 #[test]
 fn the_printer_writes_the_canonical_form() -> TestResult {
@@ -2298,8 +2190,6 @@ namespace: a
     assert_eq!(printed, expected);
     let again = parsed(&printed)?;
     assert!(same(&documents, &again), "{printed}");
-    // A theory alone, and plain namespaces alone, have no blank line
-    // before them.
     assert_eq!(
         print(&parsed("theory: x\nnamespace: a\nnamespace: b\n")?),
         "theory: x\n\nnamespace: a\nnamespace: b\n"
@@ -2372,13 +2262,11 @@ fn constraints_print_sorted_with_the_prefix_taken_off() -> TestResult {
     );
     let again = parsed(&printed)?;
     assert!(same(&documents, &again));
-    // Outside a theory, names print as they are, with no dots.
     let documents = parsed("namespace: a\n  r<b, ..x.y, b#r>\n")?;
     assert_eq!(print(&documents), "namespace: a\n  r<b, b#r, x.y>\n");
     Ok(())
 }
 
-/// Namespace `namespace` declaring `relations`, built in code.
 fn built(
     namespace: &str,
     relations: Vec<(&str, Rewrite<&str>, Vec<NamedConstraint>)>,
@@ -2407,7 +2295,6 @@ fn the_printer_prints_what_no_document_declares() -> TestResult {
     twice.extend(parsed(once)?);
     assert_eq!(print(&twice), format!("{once}{once}"));
     let identities = || vec![Constraint::Identity];
-    // A union or intersection of one operand prints its operand.
     for (rewrite, line) in [
         (Union(nonempty![This]), "  r<@identity>"),
         (Intersection(nonempty![This]), "  r<@identity>"),
@@ -2451,7 +2338,6 @@ fn the_printer_prints_what_no_document_declares() -> TestResult {
         let printed = print(&[document]);
         assert_eq!(printed.lines().nth(1), Some(line), "{printed}");
     }
-    // A name prints as it is, whether a document could declare it or not.
     for namespace in ["1t", "a b", "a:b", ""] {
         let bad = built(namespace, vec![])?;
         assert_eq!(print(&[bad]), format!("namespace: {namespace}\n"));
@@ -2502,17 +2388,13 @@ fn the_printer_prints_references_it_doesnt_check() -> TestResult {
         Constraint::Subjectset(namespace_name(namespace), relation(name))
     };
     let b = || built("b", vec![("m", This, vec![Constraint::Identity])]);
-    // A constraint naming a relation another printed namespace lacks.
     let a = built("a", vec![("r", This, vec![subjectset("b", "x")])])?;
     assert_eq!(
         print(&[a, b()?]),
         "namespace: a\n  r<b#x>\nnamespace: b\n  m<@identity>\n"
     );
-    // One naming a relation its own namespace lacks.
     let s = built("s", vec![("r", This, vec![subjectset("s", "x")])])?;
     assert_eq!(print(&[s]), "namespace: s\n  r<s#x>\n");
-    // A fact-to-subjectset following a relation its factset's namespaces
-    // lack.
     let a = built(
         "a",
         vec![
@@ -2538,8 +2420,6 @@ fn the_printer_prints_references_it_doesnt_check() -> TestResult {
         print(&[a, b()?]),
         "namespace: a\n  p<a, b>\n  v: (p, x)\nnamespace: b\n  m<@identity>\n"
     );
-    // What the parser accepts prints as a document it reads back: references
-    // to other namespaces, whether given or not, and to its own that hold.
     let a = built(
         "a",
         vec![
@@ -2581,7 +2461,6 @@ fn the_printer_prints_a_rewrite_past_the_depth_limit() -> TestResult {
     let at_limit = parsed(&depth_case(&chain(DEFAULT_REWRITE_DEPTH)))?;
     let printed = print(&at_limit);
     assert!(same(&parsed(&printed)?, &at_limit));
-    // Grouped on the right, each level past the first adds parentheses.
     let mut right = This;
     for _ in 1..DEFAULT_REWRITE_DEPTH {
         right = exclusion(This, right);
@@ -2613,8 +2492,6 @@ fn the_printer_prints_a_rewrite_past_the_depth_limit() -> TestResult {
     Ok(())
 }
 
-/// Namespace `t` printed with relation `r` reading `this ! (this ! ...)`,
-/// `levels` levels deep.
 fn right_grouped(levels: usize) -> String {
     let groups = levels - 2;
     format!(
@@ -2627,8 +2504,6 @@ fn right_grouped(levels: usize) -> String {
 #[test]
 fn a_rewrite_a_million_deep_prints_without_a_crash() -> TestResult {
     const LEVELS: usize = 1_000_000;
-    // Building, checking and dropping the tree recurses through it, so
-    // they take a large stack; printing takes a thread's usual one.
     std::thread::Builder::new()
         .stack_size(1024 * 1024 * 1024)
         .spawn(|| -> TestResult {
@@ -2660,15 +2535,12 @@ fn a_rewrite_a_million_deep_prints_without_a_crash() -> TestResult {
         .map_err(|_| "the test panicked")?
 }
 
-/// A namespace `t` printed as exactly `bytes`: relations sorted by name,
-/// each taking identities, the last one's name making up the rest.
 fn printed_at(bytes: usize) -> String {
     const HEADER: &str = "namespace: t\n";
-    // `  r0000000<@identity>\n`, and `  z<@identity>\n` with a longer name.
-    const EACH: usize = 22;
-    const LAST: usize = 15;
-    let count = (bytes - HEADER.len() - LAST) / EACH;
-    let rest = bytes - HEADER.len() - EACH * count - LAST;
+    const RELATION_LINE_BYTES: usize = 22;
+    const SHORTEST_LAST_LINE_BYTES: usize = 15;
+    let count = (bytes - HEADER.len() - SHORTEST_LAST_LINE_BYTES) / RELATION_LINE_BYTES;
+    let rest = bytes - HEADER.len() - RELATION_LINE_BYTES * count - SHORTEST_LAST_LINE_BYTES;
     assert!(rest < MAX_RELATION_BYTES);
     let relations: String = (0..count)
         .map(|i| format!("  r{i:07}<@identity>\n"))
@@ -2680,7 +2552,6 @@ fn printed_at(bytes: usize) -> String {
 
 #[test]
 fn the_printer_has_no_size_limit() -> TestResult {
-    // Past 2 MiB, printed, and read back as a stored version is.
     let text = printed_at(LARGE + 1);
     let documents = parsed(&text)?;
     let printed = print(&documents);
@@ -2690,12 +2561,8 @@ fn the_printer_has_no_size_limit() -> TestResult {
     Ok(())
 }
 
-// Round trips.
-
 const NAMES: [&str; 4] = ["r0", "r1", "r2", "r3"];
 
-/// A leaf for relation `at`. Computed subjectsets name only later relations,
-/// so a namespace of them has no cycle.
 fn leaf(at: usize) -> BoxedStrategy<Rewrite<RelationName>> {
     let any_name = || proptest::sample::select(NAMES.to_vec());
     let fact_to = (any_name(), any_name()).prop_map(|(f, c)| fact_to(f, c));
@@ -2708,7 +2575,6 @@ fn leaf(at: usize) -> BoxedStrategy<Rewrite<RelationName>> {
     }
 }
 
-/// Operators have two or more operands, as the grammar writes them.
 fn small(at: usize) -> BoxedStrategy<Rewrite<RelationName>> {
     leaf(at)
         .prop_recursive(4, 24, 3, |inner| {
@@ -2723,10 +2589,6 @@ fn small(at: usize) -> BoxedStrategy<Rewrite<RelationName>> {
         .boxed()
 }
 
-/// A spine of operators down to one leaf, up to the depth limit, with a
-/// leaf beside each step. A run of unions in unions, or anything on the
-/// right of `!`, nests parentheses as deep as the printer writes them: two
-/// short of the depth limit, as only an operator below the root is grouped.
 fn deep(at: usize) -> BoxedStrategy<Rewrite<RelationName>> {
     let levels = prop_oneof![Just(DEFAULT_REWRITE_DEPTH - 1), 0..DEFAULT_REWRITE_DEPTH];
     (leaf(at), levels)
@@ -2746,7 +2608,6 @@ fn deep(at: usize) -> BoxedStrategy<Rewrite<RelationName>> {
         .boxed()
 }
 
-/// One wide run of a single operator.
 fn wide(at: usize) -> BoxedStrategy<Rewrite<RelationName>> {
     (any::<bool>(), leaf(at), vec(leaf(at), 1..299))
         .prop_map(|(union, first, rest)| {
@@ -2763,13 +2624,7 @@ fn tree(at: usize) -> BoxedStrategy<Rewrite<RelationName>> {
     prop_oneof![small(at), deep(at), wide(at)].boxed()
 }
 
-/// Constraints of every kind: identities, resources of a plain namespace,
-/// of one in the `drive` theory and of one in `io`, subjectsets of another
-/// namespace in and outside a theory, and of the namespace itself, `SELF`.
-/// Whatever theory the namespace is in, some are in it and some outside,
-/// so the printer writes some with `..`. `..` outside a theory changes
-/// nothing.
-const KINDS: [&str; 10] = [
+const CONSTRAINT_KINDS: [&str; 10] = [
     "@identity",
     "folder",
     "drive.file",
@@ -2784,9 +2639,8 @@ const KINDS: [&str; 10] = [
 
 type Constraints = Result<Vec<NamedConstraint>, NameError>;
 
-/// One to four distinct constraints of namespace `own`, in any order.
 fn constraints(own: &'static str) -> impl Strategy<Value = Constraints> {
-    proptest::sample::subsequence(KINDS.to_vec(), 1..5)
+    proptest::sample::subsequence(CONSTRAINT_KINDS.to_vec(), 1..5)
         .prop_shuffle()
         .prop_map(move |kinds| {
             kinds
@@ -2819,7 +2673,6 @@ fn relations(own: &'static str) -> impl Strategy<Value = Generated> {
     })
 }
 
-/// Namespaces under no theory, one, or several, each named once.
 fn theories() -> impl Strategy<Value = Vec<&'static str>> {
     let pool =
         |names: &[&'static str]| proptest::sample::subsequence(names.to_vec(), 1..=names.len());
@@ -2846,8 +2699,6 @@ const TOKENS: [&str; 12] = [
 proptest! {
     #![proptest_config(ProptestConfig::with_cases(64))]
 
-    /// Printing namespaces and parsing them back gives equal namespaces,
-    /// and printing those gives the same text.
     #[test]
     fn printed_namespaces_parse_back_equal(namespaces in namespaces()) {
         let mut documents = Vec::new();
@@ -2871,8 +2722,6 @@ proptest! {
 }
 
 proptest! {
-    /// Rewrite text built from the grammar's tokens is refused, or parses
-    /// to a tree that prints and parses back equal.
     #[test]
     fn rewrite_text_parses_prints_and_parses_alike(
         tokens in vec(proptest::sample::select(TOKENS.to_vec()), 1..40),
@@ -2890,14 +2739,11 @@ proptest! {
         }
     }
 
-    /// The parser never panics, whatever text it is given.
     #[test]
     fn any_text_is_parsed_or_refused(text in any::<String>()) {
         let _ = tdl::parse(&text);
     }
 
-    /// The parser never panics on near-TDL text, and what it accepts prints
-    /// and parses back.
     #[test]
     fn any_near_tdl_text_is_parsed_or_refused(
         text in r"(theory|namespace|this|@identity|\.\.|[:<>.,()|&!/ \n#rt0-9])*",
@@ -2911,11 +2757,7 @@ proptest! {
     }
 }
 
-// Hostile input.
-
-/// Generous for a linear pass in a debug build, and far short of what
-/// quadratic work on these documents takes.
-const BOUND: Duration = Duration::from_secs(60);
+const LINEAR_TIME_BOUND: Duration = Duration::from_secs(60);
 
 #[test]
 fn the_longest_chain_of_computed_subjectsets_is_accepted() -> TestResult {
@@ -2923,7 +2765,6 @@ fn the_longest_chain_of_computed_subjectsets_is_accepted() -> TestResult {
     let mut count = 0;
     loop {
         let line = format!("  r{count}: r{}\n", count + 1);
-        // Room for the last relation, which takes identities.
         if relations.len() + line.len() + 32 > LARGE {
             break;
         }
@@ -2935,7 +2776,7 @@ fn the_longest_chain_of_computed_subjectsets_is_accepted() -> TestResult {
     assert!(count >= 100_000, "{count} computed subjectsets");
     let start = Instant::now();
     let document = one(&relations)?;
-    assert!(start.elapsed() < BOUND);
+    assert!(start.elapsed() < LINEAR_TIME_BOUND);
     assert_eq!(document.relations.relations().count(), count + 1);
     Ok(())
 }
@@ -2944,7 +2785,6 @@ fn the_longest_chain_of_computed_subjectsets_is_accepted() -> TestResult {
 fn the_largest_set_of_relations_reaching_each_other_is_one_cycle() -> TestResult {
     let line =
         |i: usize, count: usize| format!("  r{i}: r{} | r{}\n", (i + 1) % count, (i + 7) % count);
-    // As many as fit, each line written for that many.
     let mut count = 1000;
     loop {
         let size: usize = 13
@@ -2961,7 +2801,7 @@ fn the_largest_set_of_relations_reaching_each_other_is_one_cycle() -> TestResult
     assert!(text.len() <= LARGE);
     let start = Instant::now();
     let error = only(&text)?;
-    assert!(start.elapsed() < BOUND);
+    assert!(start.elapsed() < LINEAR_TIME_BOUND);
     let ErrorKind::Namespace(NamespaceError::RewriteCycle { path, .. }) = error.kind else {
         return Err(format!("expected a cycle, got {error}").into());
     };
@@ -2977,7 +2817,7 @@ fn a_long_chain_of_operators_is_refused_without_a_crash() -> TestResult {
     assert!(text.len() <= LARGE);
     let start = Instant::now();
     let error = only(&text)?;
-    assert!(start.elapsed() < BOUND);
+    assert!(start.elapsed() < LINEAR_TIME_BOUND);
     assert!(
         matches!(error.kind, ErrorKind::Namespace(NamespaceError::TooDeep(_))),
         "{error}"
@@ -3037,6 +2877,6 @@ fn a_namespace_built_far_larger_than_a_document_is_checked_without_a_crash() -> 
         .collect::<Vec<(RelationName, Rewrite<RelationName>, Vec<NamedConstraint>)>>();
     let Problems(problems) = Namespace::new(ring).err().ok_or("a ring is a cycle")?;
     assert_eq!(problems.len(), 1);
-    assert!(start.elapsed() < BOUND);
+    assert!(start.elapsed() < LINEAR_TIME_BOUND);
     Ok(())
 }

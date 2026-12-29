@@ -14,6 +14,38 @@ Each part has one job, and depends only on those above it.
 
 Rewrites and namespaces are generic over how relations and namespaces are named, so a caller can hold them by name or by an id of its own.
 
+## Names
+
+- `new_unchecked` is for a trusted source, such as storage, which holds only names checked on the way in.
+
+## Rewrites
+
+- A rewrite's leaves are walked, and a rewrite is printed, each with a stack of its own, so neither can overflow the call stack on a tree of any depth.
+
+## Namespaces
+
+- A cycle of computed subjectsets comes back to its relation without reading a fact, so it can never establish a membership. A cycle through a fact-to-subjectset reads a fact at each step, so it's left to evaluation.
+- A namespace may declare no relations. Its resources are then only subjects of facts in other namespaces, as a `user` type is in other ReBAC models.
+- Checking is linear in the size of a namespace, taking hashing as constant, plus `p log p` to sort `p` problems, since namespaces are untrusted input. Each rewrite is walked a fixed number of times, and a cycle's shortest path is searched for only within its own strongly connected component.
+- The depth check stops at the limit and the cycle search keeps its own stack, so neither overflows the call stack on a deeper tree or a long chain. Dropping, cloning, comparing, renaming or listing the names of a tree recurses to its full depth.
+- A rename asks for each distinct name once, and gives every reference the same answer. A rename that would answer differently on a second call can't leave a reference dangling. A rename keeps each rewrite's shape, and one that gives two relations one name is refused.
+- `references` answers for a namespace's references to itself. It asks the caller whether another namespace declares a relation, and leaves a namespace the caller doesn't know to be checked elsewhere.
+- `references` stops at the number of problems the caller sets, since there can be one for each constraint times each relation followed.
+- `own_references` is `references` when the caller knows no other namespace, and is linear.
+- `namespaces_of_referenced_relations` lists the namespaces whose relations `references` checks. A plain resource constraint adds its namespace only when a fact-to-subjectset follows the relation that has it.
+
+## Parser
+
+- Parsing is linear in the length of a document: one pass lexes it, one parses it, and each namespace gets the linear checks.
+- A character no token starts with joins the name it's written against, so a malformed name is refused whole.
+- A rewrite is parsed from its own relation's lexemes only, so the next relation reads as the end.
+- The depth limit is held while the tree is built, and parentheses are counted apart from levels, since they add no level to the tree. No rewrite, however long, builds a deeper tree or recurses deeper than the limit. The parser and the depth check recurse up to the limit, so a limit past the default needs a stack to match.
+- A relation that fails is still declared, with constraints that agree with its rewrite, so the namespace reports nothing more about it.
+- A namespace's checks run after its syntax errors, so errors are put in document order as they arrive. One more than the cap is held, to show it was passed, and reading stops at the next header.
+- Under a theory whose name failed, names are checked as written and kept unchecked. The document is refused, so they never leave the parser. Only as much of the failed name is kept as a quote can show, since it's copied before every name under it.
+- `parse_one` reads a document of one namespace and leaves out its warnings. A caller that wants them uses `parse`.
+- The parser has no size limit. Limiting a request's size is the edge's job, and a stored version is read back whatever its size.
+
 ## Design decisions
 
 - **No panics.** Failures are values, `unsafe` code is forbidden, and lints deny `unwrap`, `expect`, `panic!` and indexing, tests included.

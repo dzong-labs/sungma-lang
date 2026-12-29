@@ -1,42 +1,3 @@
-//! TDL, Theory Definition Language: documents of one or more namespaces,
-//! as `docs/specs/theory-documents.md` specifies.
-//!
-//! ```text
-//! theory: drive
-//!
-//! namespace: file
-//!   owner<@identity>
-//!   parent<folder>
-//!   editor<@identity, ..group#member>: this | owner
-//!   viewer: editor | (parent, viewer)
-//! ```
-//!
-//! A relation reads like a generic type: its name, its constraints in angle
-//! brackets, then a colon and its rewrite, which may wrap over as many
-//! lines as it needs: line breaks only separate tokens. A relation with
-//! constraints and no rewrite reads `this`, and one with a rewrite and no
-//! constraints is computed. A rewrite runs to the next relation, a name
-//! followed by `<` or `:`, to the next `namespace:` or `theory:`, or to the
-//! end. `namespace` and `theory` are reserved relation names, so a header
-//! is never read as a relation.
-//!
-//! A `theory:` line opens a section: its name and a dot go before each
-//! namespace name in a header or a constraint, until the next `theory:`
-//! line. In a constraint, `..` before a namespace name marks a full name
-//! outside the theory. Namespaces before the first `theory:` line take no
-//! prefix, and there `..` changes nothing.
-//!
-//! Each namespace is checked on its own. A reference to another namespace,
-//! through a constraint or a fact-to-subjectset, isn't checked, whether that
-//! namespace is in the document or not; it's left to the namespace write.
-//! [`NamespaceDocument::references`] lists a namespace's references to
-//! others.
-//!
-//! A [`Warning`] marks something legal that probably isn't meant, and never
-//! refuses a document: a constraint written without `..` naming a namespace
-//! that isn't in the document, `..` outside any theory, a theory opening
-//! more than one section, and a namespace without relations.
-
 mod print;
 mod rewrite;
 
@@ -58,28 +19,17 @@ pub use rewrite::{ErrorKind, Place};
 
 use rewrite::{Cursor, Failure, Lexeme, Parser, Token, lex, syntax};
 
-/// How many errors a refused document reports, by default, before
-/// [`ErrorKind::TooManyErrors`].
 pub const DEFAULT_MAX_ERRORS: usize = 50;
 
-/// What marks a constraint's namespace name as full, outside the theory.
 pub const OUTSIDE: &str = "..";
 
-/// A namespace whose relations and namespaces are named.
 pub type Named = Namespace<RelationName, NamespaceName>;
 
-/// A constraint as a document writes it, with names.
 pub type NamedConstraint = Constraint<NamespaceName, RelationName>;
 
-/// What the parser may be set to.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct Settings {
-    /// How deeply a rewrite nests, in levels and in grouping parentheses.
-    /// The parser recurses once for each group, so a depth past the
-    /// default needs a stack to match.
     pub depth: usize,
-    /// How many errors a refused document reports before
-    /// [`ErrorKind::TooManyErrors`].
     pub errors: usize,
 }
 
@@ -92,8 +42,6 @@ impl Default for Settings {
     }
 }
 
-/// One namespace as a document declares it, under its full name, its
-/// relations in document order.
 #[derive(Debug)]
 pub struct NamespaceDocument {
     pub namespace: NamespaceName,
@@ -101,8 +49,6 @@ pub struct NamespaceDocument {
 }
 
 impl NamespaceDocument {
-    /// Its references to other namespaces, unchecked, as [`references`]
-    /// finds them.
     pub fn references(&self) -> Vec<Reference> {
         references(&self.namespace, &self.relations)
     }
@@ -112,16 +58,12 @@ impl NamespaceDocument {
     }
 }
 
-/// A reference from one namespace to another, by full name: a namespace a
-/// constraint names, or one a fact-to-subjectset follows into, with the
-/// relation where one is named.
 #[derive(Clone, PartialEq, Eq, Hash, Debug)]
 pub struct Reference {
     pub namespace: NamespaceName,
     pub relation: Option<RelationName>,
 }
 
-/// As a constraint writes it: `namespace` or `namespace#relation`.
 impl Display for Reference {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match &self.relation {
@@ -131,14 +73,6 @@ impl Display for Reference {
     }
 }
 
-/// The references of namespace `own`, declaring `relations`, to other
-/// namespaces, each once, in the order first met: each namespace a
-/// constraint names, with its relation when it names one, and, for each
-/// fact-to-subjectset, each namespace its factset's constraints name, with
-/// the relation it follows. A reference to `own` isn't one; the parser has
-/// checked it.
-///
-/// A rewrite of any depth can't overflow the stack.
 pub fn references(own: &NamespaceName, relations: &Named) -> Vec<Reference> {
     let mut seen = HashSet::new();
     let mut found = Vec::new();
@@ -154,9 +88,7 @@ pub fn references(own: &NamespaceName, relations: &Named) -> Vec<Reference> {
             found.push(reference);
         }
     };
-    // Each factset's namespaces, each once, and each `(factset, followed)`
-    // once, so a pair written many times costs one walk.
-    let mut factsets = HashMap::new();
+    let mut factset_namespaces = HashMap::new();
     let mut walked = HashSet::new();
     for (relation, rewrite) in relations.relations() {
         for constraint in relations.constraints(relation) {
@@ -170,7 +102,7 @@ pub fn references(own: &NamespaceName, relations: &Named) -> Vec<Reference> {
             if !walked.insert((factset, computed)) {
                 continue;
             }
-            let namespaces: &Vec<_> = factsets.entry(factset).or_insert_with(|| {
+            let namespaces: &Vec<_> = factset_namespaces.entry(factset).or_insert_with(|| {
                 let mut seen = HashSet::new();
                 let constraints = relations.constraints(factset).iter();
                 constraints
@@ -186,8 +118,6 @@ pub fn references(own: &NamespaceName, relations: &Named) -> Vec<Reference> {
     found
 }
 
-/// A problem in a document, with the full name of the namespace and the
-/// relation it was found in, and its place in the document.
 #[derive(Debug, Error)]
 #[error("{}{}{kind}", Self::at(*.place), Self::within(.namespace, .relation))]
 pub struct TdlError {
@@ -215,9 +145,6 @@ impl TdlError {
     }
 }
 
-/// Something legal in a document that probably isn't what its author
-/// meant, with its place and the full name of the namespace it's in, where
-/// it's in one. A warning never refuses a document.
 #[derive(Debug, Error, PartialEq, Eq)]
 #[error("{}{}{kind}", TdlError::at(Some(*.place)), TdlError::within(.namespace, &None))]
 pub struct Warning {
@@ -226,34 +153,26 @@ pub struct Warning {
     pub kind: WarningKind,
 }
 
-/// What a [`Warning`] is about, with the names involved, quoted.
 #[derive(Debug, Error, PartialEq, Eq)]
 pub enum WarningKind {
-    /// A constraint written without `..` naming a namespace that isn't in
-    /// the document.
     #[error(
         "a constraint names namespace '{0}', which isn't in the document; '..' before it marks a namespace outside"
     )]
     NotInDocument(String),
-    /// `..` outside any theory, where it changes nothing.
     #[error("'..' outside any theory changes nothing")]
     DotsOutsideTheory,
-    /// A theory opening a section after its first.
     #[error("theory '{0}' opens more than one section")]
     TheoryReopened(String),
     #[error("namespace '{0}' declares no relations")]
     NoRelations(String),
 }
 
-/// A document's namespaces, under their full names, in document order, and
-/// its warnings, in document order.
 #[derive(Debug)]
 pub struct Parsed {
     pub namespaces: Vec<NamespaceDocument>,
     pub warnings: Vec<Warning>,
 }
 
-/// Every problem a refused document was found with.
 pub type Refusal = Problems<TdlError>;
 
 const HEADER_OR_END: &str = "'namespace:', 'theory:' or the end";
@@ -262,18 +181,10 @@ const CONSTRAINT: &str = "a constraint";
 const AFTER_CONSTRAINT: &str = "',' or '>'";
 const AFTER_CONSTRAINTS: &str = "':', a relation, 'namespace:', 'theory:' or the end";
 
-/// Parses and checks a document, as the [module](self) describes, into its
-/// namespaces under their full names, in document order, and its warnings,
-/// with the default [`Settings`].
 pub fn parse(text: &str) -> Result<Parsed, Refusal> {
     parse_with(text, Settings::default())
 }
 
-/// Like [`parse`], with `settings`.
-///
-/// Linear in the document's length: one pass to lex it, one to parse it, and
-/// [`Namespace::with_depth`]'s and [`Namespace::own_references`]'s linear
-/// checks of each namespace.
 pub fn parse_with(text: &str, settings: Settings) -> Result<Parsed, Refusal> {
     if text.starts_with('\u{feff}') {
         return Err(Problems(vec![unplaced(ErrorKind::ByteOrderMark)]));
@@ -286,8 +197,8 @@ pub fn parse_with(text: &str, settings: Settings) -> Result<Parsed, Refusal> {
         cap: settings.errors,
         errors: Vec::new(),
         warnings: Vec::new(),
-        theories: HashSet::new(),
-        named: Vec::new(),
+        opened_theories: HashSet::new(),
+        unmarked_namespaces: Vec::new(),
     };
     let namespaces = reader.document();
     match reader.finish() {
@@ -299,8 +210,6 @@ pub fn parse_with(text: &str, settings: Settings) -> Result<Parsed, Refusal> {
     }
 }
 
-/// Parses a document that declares one namespace, such as a namespace
-/// write's or a stored version's. Its warnings are left out.
 pub fn parse_one(text: &str) -> Result<NamespaceDocument, Refusal> {
     let mut namespaces = parse(text)?.namespaces;
     match namespaces.len() {
@@ -309,9 +218,7 @@ pub fn parse_one(text: &str) -> Result<NamespaceDocument, Refusal> {
     }
 }
 
-/// Whether a lexeme of `token` joins those written against it into one
-/// name.
-fn joins(token: Token) -> bool {
+fn joins_into_name(token: Token) -> bool {
     matches!(token, Token::Name | Token::This | Token::Unknown)
 }
 
@@ -324,34 +231,21 @@ fn unplaced(kind: ErrorKind) -> TdlError {
     }
 }
 
-/// A constraint as a document writes it outside any theory: `@identity`,
-/// a namespace name, or a namespace name and a relation name joined by
-/// `#`, the namespace name optionally after `..`, which changes nothing
-/// there. A malformed one is refused whole, quoting all of it.
 pub fn constraint(text: &str) -> Result<NamedConstraint, NameError> {
     Theory::None.constraint(text)
 }
 
-/// The theory a document's section is in.
 enum Theory {
-    /// Before the first `theory:` line, where names are as written.
     None,
     Named(NamespaceName),
-    /// A theory whose name failed, reported once. A name under it is checked
-    /// as written and kept, unchecked, with the failed name before it; the
-    /// document is refused, so it never leaves.
     Failed(String),
 }
 
 impl Theory {
-    /// Keeps only what a quote can show, as the name is copied before every
-    /// name under it.
     fn failed(name: &str) -> Self {
         Theory::Failed(name.chars().take(MAX_QUOTE_BYTES).collect())
     }
 
-    /// The full name of a namespace written as `written`, or the error that
-    /// refuses it with the name kept, unchecked, for the checks that follow.
     fn qualify(&self, written: &str) -> Result<NamespaceName, (NameError, NamespaceName)> {
         let unchecked = |name: String| NamespaceName::new_unchecked(name);
         match self {
@@ -372,7 +266,6 @@ impl Theory {
         }
     }
 
-    /// A constraint written in this theory, refused whole when malformed.
     fn constraint(&self, text: &str) -> Result<NamedConstraint, NameError> {
         if text == IDENTITY {
             return Ok(Constraint::Identity);
@@ -401,16 +294,11 @@ struct Reader<'l, 'a> {
     text: &'a str,
     cursor: Cursor<'l, 'a>,
     depth: usize,
-    /// How many errors are reported.
     cap: usize,
     errors: Vec<TdlError>,
     warnings: Vec<Warning>,
-    /// Each theory that has opened a section.
-    theories: HashSet<NamespaceName>,
-    /// Each constraint's namespace written without `..`: the namespace it's
-    /// in, its place, and the namespace it names, to be found in the
-    /// document.
-    named: Vec<(NamespaceName, Place, NamespaceName)>,
+    opened_theories: HashSet<NamespaceName>,
+    unmarked_namespaces: Vec<(NamespaceName, Place, NamespaceName)>,
 }
 
 impl<'a> Reader<'_, 'a> {
@@ -421,18 +309,15 @@ impl<'a> Reader<'_, 'a> {
             .map_or(Token::End, |lexeme| lexeme.token)
     }
 
-    /// Whether the next lexeme is written against one it joins, as `rel` is
-    /// in `my-rel`.
     fn inside_name(&self) -> bool {
         let start = self.cursor.peek().start;
         self.cursor
             .at
             .checked_sub(1)
             .and_then(|at| self.cursor.lexemes.get(at))
-            .is_some_and(|before| joins(before.token) && before.end == start)
+            .is_some_and(|before| joins_into_name(before.token) && before.end == start)
     }
 
-    /// Whether `keyword:` comes next.
     fn at_keyword(&self, keyword: &str) -> bool {
         let lexeme = self.cursor.peek();
         lexeme.token == Token::Name
@@ -441,22 +326,19 @@ impl<'a> Reader<'_, 'a> {
             && self.token(self.cursor.at + 1) == Token::Colon
     }
 
-    /// Whether a header, `namespace:` or `theory:`, comes next.
     fn at_header(&self) -> bool {
         self.at_keyword("namespace") || self.at_keyword("theory")
     }
 
-    /// Whether a relation starts next: a name, read whole, then `<` or `:`.
-    /// A header reads as one too, which only a relation named as a keyword
-    /// could be. None starts inside a name, as at `rel` in `my-rel<`.
     fn at_relation(&self) -> bool {
         matches!(self.cursor.peek().token, Token::Name | Token::This)
             && !self.inside_name()
-            && matches!(self.token(self.run_end()), Token::Less | Token::Colon)
+            && matches!(
+                self.token(self.written_name_end()),
+                Token::Less | Token::Colon
+            )
     }
 
-    /// Whether what comes next ends a relation: another relation, a
-    /// header, or the end.
     fn at_boundary(&self) -> bool {
         self.cursor.peek().token == Token::End || self.at_relation()
     }
@@ -473,21 +355,15 @@ impl<'a> Reader<'_, 'a> {
             place,
             kind,
         };
-        // Errors can arrive out of document order, as a namespace's checks
-        // follow its syntax errors. One more than the cap is kept, to show
-        // it was passed.
         let at = self.errors.partition_point(|held| held.place <= place);
         self.errors.insert(at, error);
         self.errors.truncate(self.cap.saturating_add(1));
     }
 
-    /// Skips past a problem to where the next relation or header starts.
     fn recover(&mut self) {
         self.skip_until(Self::at_boundary);
     }
 
-    /// Skips lexemes until `stop` holds or the end. The end bounds the loop
-    /// whatever `stop` says.
     fn skip_until(&mut self, stop: fn(&Self) -> bool) {
         let end = self.cursor.lexemes.len() - 1;
         for at in self.cursor.at..end {
@@ -499,28 +375,20 @@ impl<'a> Reader<'_, 'a> {
         self.cursor.at = end;
     }
 
-    /// The lexemes written with no space between them from here, read as
-    /// one name, so a malformed name is refused whole: the first lexeme and
-    /// the text. `None`, with nothing read, when no name starts here, or
-    /// when a relation does, so a missing name leaves the next relation or
-    /// header alone.
-    fn joined(&mut self) -> Option<(Lexeme<'a>, &'a str)> {
-        if !joins(self.cursor.peek().token) || self.at_relation() {
+    fn written_name_unless_relation(&mut self) -> Option<(Lexeme<'a>, &'a str)> {
+        if !joins_into_name(self.cursor.peek().token) || self.at_relation() {
             return None;
         }
-        Some(self.run())
+        Some(self.written_name())
     }
 
-    /// The lexemes written with no space between them from here, which
-    /// start with one that [`joins`], read as one name: the first lexeme
-    /// and the text.
     #[expect(
         clippy::indexing_slicing,
-        reason = "a run starts with a lexeme that joins, so end is past at"
+        reason = "a written name starts with a lexeme that joins, so end is past at"
     )]
-    fn run(&mut self) -> (Lexeme<'a>, &'a str) {
+    fn written_name(&mut self) -> (Lexeme<'a>, &'a str) {
         let first = self.cursor.peek();
-        let end = self.run_end();
+        let end = self.written_name_end();
         self.cursor.at = end;
         (
             first,
@@ -528,15 +396,11 @@ impl<'a> Reader<'_, 'a> {
         )
     }
 
-    /// Where the lexemes written with no space between them from here end:
-    /// the first lexeme past them. Each of them is read only from the first,
-    /// as [`at_relation`](Self::at_relation) reads, so finding where every
-    /// relation starts is linear.
-    fn run_end(&self) -> usize {
+    fn written_name_end(&self) -> usize {
         let mut end = self.cursor.peek().start;
         let mut next = self.cursor.at;
         for lexeme in self.cursor.lexemes.iter().skip(self.cursor.at) {
-            if !joins(lexeme.token) || lexeme.start != end {
+            if !joins_into_name(lexeme.token) || lexeme.start != end {
                 break;
             }
             end = lexeme.end;
@@ -549,12 +413,7 @@ impl<'a> Reader<'_, 'a> {
         let mut theory = Theory::None;
         let mut namespaces = Vec::new();
         let mut seen = HashSet::new();
-        // Each pass reads at least one lexeme, so the lexemes bound the passes
-        // however the conditions inside read.
         for _ in 0..self.cursor.lexemes.len() {
-            // Every error from here on comes later in the document than
-            // those already found, so once they pass the cap, reading on
-            // would find none that are reported.
             if self.errors.len() > self.cap {
                 break;
             }
@@ -563,8 +422,6 @@ impl<'a> Reader<'_, 'a> {
             } else if self.at_keyword("namespace") {
                 let place = self.cursor.next().place;
                 self.cursor.next();
-                // A name that fails is reported once, and isn't a duplicate
-                // of another that fails.
                 let name = match self.namespace_name(&theory) {
                     Ok(name) => {
                         if !seen.insert(name.clone()) {
@@ -600,12 +457,10 @@ impl<'a> Reader<'_, 'a> {
         namespaces
     }
 
-    /// A `theory:` line, which opens a section: the theory its namespaces
-    /// are in.
     fn theory(&mut self) -> Theory {
         let header = self.cursor.next().place;
         self.cursor.next();
-        let Some((first, written)) = self.joined() else {
+        let Some((first, written)) = self.written_name_unless_relation() else {
             let failure = syntax(self.cursor.peek(), "a theory name");
             self.push(None, None, failure);
             return Theory::Failed(String::new());
@@ -623,13 +478,11 @@ impl<'a> Reader<'_, 'a> {
                 return Theory::failed(written);
             }
         };
-        // Anything else after the name is reported where it is, as the
-        // document goes on.
         if self.cursor.peek().token == Token::End || self.at_keyword("theory") {
             let kind = ErrorKind::EmptyTheory(quote(name.as_str()));
             self.push(None, None, (Some(header), kind));
         }
-        if !self.theories.insert(name.clone()) {
+        if !self.opened_theories.insert(name.clone()) {
             self.warn(
                 None,
                 header,
@@ -639,11 +492,8 @@ impl<'a> Reader<'_, 'a> {
         Theory::Named(name)
     }
 
-    /// A namespace's full name, or, when it fails, reported, the name kept
-    /// unchecked for the checks that follow; the document is refused, so it
-    /// never leaves.
     fn namespace_name(&mut self, theory: &Theory) -> Result<NamespaceName, NamespaceName> {
-        let Some((first, written)) = self.joined() else {
+        let Some((first, written)) = self.written_name_unless_relation() else {
             let failure = syntax(self.cursor.peek(), "a namespace name");
             self.push(None, None, failure);
             return Err(NamespaceName::new_unchecked(""));
@@ -655,21 +505,13 @@ impl<'a> Reader<'_, 'a> {
         })
     }
 
-    /// A namespace's relations, up to the next header or the end, checked
-    /// whole, or `None` when the checks refuse it. Its references to itself,
-    /// a constraint naming it and a fact-to-subjectset whose factset names
-    /// it in a constraint, are checked too; one to another namespace, in the
-    /// document or not, is left to the namespace write. Any error refuses
-    /// the whole document, so a namespace returned beside one never leaves.
     #[expect(
         clippy::indexing_slicing,
         reason = "a problem's at is the position of one of the relations"
     )]
     fn relations(&mut self, namespace: &NamespaceName, theory: &Theory) -> Option<Named> {
         let mut relations = Vec::new();
-        // Each relation's name as written, and its place.
         let mut written_at = Vec::new();
-        // Bounded as the document's passes are.
         for _ in 0..self.cursor.lexemes.len() {
             if self.cursor.peek().token == Token::End || self.at_header() {
                 break;
@@ -680,9 +522,7 @@ impl<'a> Reader<'_, 'a> {
                 self.recover();
                 continue;
             }
-            // Read whole, so a malformed name is refused as one, not as the
-            // relation its last part would name.
-            let (lexeme, written) = self.run();
+            let (lexeme, written) = self.written_name();
             let name = written.parse().unwrap_or_else(|error| {
                 let failure = (Some(lexeme.place), ErrorKind::Name(error));
                 self.push(Some(namespace), Some(written), failure);
@@ -707,9 +547,6 @@ impl<'a> Reader<'_, 'a> {
             };
             failed |= rewrite.is_none();
             let rewrite = rewrite.unwrap_or(Rewrite::This);
-            // A relation that fails is still declared, its constraints
-            // agreeing with its rewrite, so the namespace reports nothing
-            // more about it.
             if failed {
                 if !rewrite.reads_this() {
                     constraints.clear();
@@ -735,10 +572,6 @@ impl<'a> Reader<'_, 'a> {
         checked
     }
 
-    /// The constraints of relation `name`, whose `<` was just read, up to
-    /// and with its `>`, and whether any failed. The first that fails is
-    /// reported, and the rest of the list skipped, so one mistake is one
-    /// error.
     fn constraints(
         &mut self,
         namespace: &NamespaceName,
@@ -746,8 +579,6 @@ impl<'a> Reader<'_, 'a> {
         theory: &Theory,
     ) -> (Vec<NamedConstraint>, bool) {
         let mut constraints = Vec::new();
-        // Each pass reads at least one lexeme or ends, so the lexemes bound
-        // the passes.
         for _ in 0..self.cursor.lexemes.len() {
             let failure = match self.constraint(namespace, theory) {
                 Ok(constraint) => {
@@ -769,8 +600,6 @@ impl<'a> Reader<'_, 'a> {
             self.push(Some(namespace), Some(name.as_str()), failure);
             break;
         }
-        // Past the list's `>`, unless a relation, a header or the end comes
-        // first.
         self.skip_until(|reader| {
             reader.at_boundary() || reader.cursor.peek().token == Token::Greater
         });
@@ -780,16 +609,12 @@ impl<'a> Reader<'_, 'a> {
         (constraints, true)
     }
 
-    /// One constraint, its theory's name before its namespace name unless
-    /// `..` comes first.
-    /// `..` outside a theory, and a namespace named without it, are kept
-    /// for the warnings.
     fn constraint(
         &mut self,
         namespace: &NamespaceName,
         theory: &Theory,
     ) -> Result<NamedConstraint, Failure> {
-        let Some((first, written)) = self.joined() else {
+        let Some((first, written)) = self.written_name_unless_relation() else {
             return Err(syntax(self.cursor.peek(), CONSTRAINT));
         };
         let constraint = theory
@@ -797,7 +622,7 @@ impl<'a> Reader<'_, 'a> {
             .map_err(|error| (Some(first.place), ErrorKind::Name(error)))?;
         if !written.starts_with(OUTSIDE) {
             if let Some(named) = constraint.namespace() {
-                self.named
+                self.unmarked_namespaces
                     .push((namespace.clone(), first.place, named.clone()));
             }
         } else if matches!(theory, Theory::None) {
@@ -806,15 +631,11 @@ impl<'a> Reader<'_, 'a> {
         Ok(constraint)
     }
 
-    /// The rewrite of relation `name`, whose `:` was just read, or `None`
-    /// when it fails, reported.
     fn rewrite(
         &mut self,
         namespace: &NamespaceName,
         name: &RelationName,
     ) -> Option<Rewrite<RelationName>> {
-        // The rewrite runs to where the next relation or header starts, or
-        // to the end.
         let start = self.cursor.at;
         self.recover();
         Parser::within(self.cursor.lexemes, start, self.cursor.at, self.depth)
@@ -831,14 +652,12 @@ impl<'a> Reader<'_, 'a> {
         });
     }
 
-    /// Every warning in document order, with a constraint's namespace that
-    /// isn't among `namespaces` warned of.
     fn warnings(&mut self, namespaces: &[NamespaceDocument]) -> Vec<Warning> {
         let declared: HashSet<_> = namespaces
             .iter()
             .map(|document| &document.namespace)
             .collect();
-        for (namespace, place, named) in std::mem::take(&mut self.named) {
+        for (namespace, place, named) in std::mem::take(&mut self.unmarked_namespaces) {
             if !declared.contains(&named) {
                 let kind = WarningKind::NotInDocument(quote(named.as_str()));
                 self.warn(Some(&namespace), place, kind);
@@ -849,7 +668,6 @@ impl<'a> Reader<'_, 'a> {
         warnings
     }
 
-    /// Every error in document order, capped at the setting, or `None`.
     fn finish(&mut self) -> Option<Vec<TdlError>> {
         if self.errors.is_empty() {
             return None;

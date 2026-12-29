@@ -1,7 +1,3 @@
-//! The TDL printer: namespaces written as the document [`parse`](super::parse)
-//! reads back as equal namespaces, the same namespaces always as the same
-//! text.
-
 use std::{convert::Infallible, fmt::Write};
 
 use crate::{
@@ -11,27 +7,6 @@ use crate::{
 
 use super::{Named, NamedConstraint, OUTSIDE};
 
-/// Writes namespaces as a document that [`parse`](super::parse) reads back
-/// as equal namespaces, as `docs/specs/theory-documents.md` says: namespaces
-/// without a dot first, with no `theory:` line, then each theory, the first
-/// segment of its namespaces' names, with its namespaces under it and the
-/// theory's name and dot taken off; namespaces, relations and constraints
-/// sorted, comparing bytes; one relation to a line, indented two spaces;
-/// `: this` left out; only the parentheses the grammar needs; lines ending
-/// in `\n`. A blank line comes after each `theory:` line, and before each
-/// one after the start; namespaces follow one another with none between.
-///
-/// A constraint naming a namespace outside its own namespace's theory,
-/// including one without a dot, is written in full after `..`.
-///
-/// The printer only prints: it checks nothing and never refuses. No
-/// namespaces print as an empty document, a namespace given twice prints
-/// twice, a union or intersection of one operand prints its operand, and a
-/// name prints as it is, whether a document could declare it or not. Only
-/// namespaces the parser accepts print as a document it reads back.
-///
-/// The printed document has no size limit, and a rewrite of any depth
-/// prints without recursing through it.
 pub fn print(namespaces: &[(&NamespaceName, &Named)]) -> String {
     let mut sorted: Vec<_> = namespaces
         .iter()
@@ -43,8 +18,6 @@ pub fn print(namespaces: &[(&NamespaceName, &Named)]) -> String {
             (theory, name, written, relations)
         })
         .collect();
-    // `None` sorts first, so namespaces without a dot come before every
-    // theory.
     sorted.sort_by(|(one, a, ..), (other, b, ..)| (one, a).cmp(&(other, b)));
     let mut text = String::new();
     let mut section = None;
@@ -59,13 +32,12 @@ pub fn print(namespaces: &[(&NamespaceName, &Named)]) -> String {
             section = Some(theory);
         }
         let _ = writeln!(text, "namespace: {written}");
-        namespace(&mut text, theory, relations);
+        write_relations(&mut text, theory, relations);
     }
     text
 }
 
-/// Writes the relations of a namespace in `theory`, sorted by name.
-fn namespace(text: &mut String, theory: Option<&str>, relations: &Named) {
+fn write_relations(text: &mut String, theory: Option<&str>, relations: &Named) {
     let mut sorted: Vec<_> = relations.relations().collect();
     sorted.sort_by_key(|(relation, _)| *relation);
     for (relation, rewrite) in sorted {
@@ -79,7 +51,7 @@ fn namespace(text: &mut String, theory: Option<&str>, relations: &Named) {
         if !constraints.is_empty() {
             let _ = write!(text, "<{}>", constraints.join(", "));
         }
-        if constraints.is_empty() || !matches!(alone(rewrite), Rewrite::This) {
+        if constraints.is_empty() || !matches!(as_printed(rewrite), Rewrite::This) {
             text.push_str(": ");
             expression(text, rewrite);
         }
@@ -87,8 +59,6 @@ fn namespace(text: &mut String, theory: Option<&str>, relations: &Named) {
     }
 }
 
-/// A constraint as written under `theory`: the theory's name and dot taken
-/// off a namespace in it, and `..` before one outside it.
 fn written_constraint(constraint: &NamedConstraint, theory: Option<&str>) -> String {
     let Ok(written) = constraint.try_map(
         &mut |name: &NamespaceName| {
@@ -109,21 +79,13 @@ fn written_constraint(constraint: &NamedConstraint, theory: Option<&str>) -> Str
     written.to_string()
 }
 
-/// What is left to write of a rewrite: a node, in parentheses or not, or
-/// text that follows one. A node is pushed as what it prints as, so its
-/// parentheses are decided by that.
 enum Step<'r> {
     Node(&'r Rewrite<RelationName>, bool),
     Text(&'static str),
 }
 
-/// Writes `rewrite`, walking it with a stack of its own rather than
-/// recursion, so a tree of any depth prints without overflowing the stack.
-/// Grouping parentheses are written only where the grammar needs them: a
-/// union inside a union, a union or intersection inside an intersection or
-/// on the left of `!`, and any operator on the right of `!`.
 fn expression(text: &mut String, rewrite: &Rewrite<RelationName>) {
-    let mut steps = vec![Step::Node(alone(rewrite), false)];
+    let mut steps = vec![Step::Node(as_printed(rewrite), false)];
     while let Some(step) = steps.pop() {
         let (rewrite, parenthesize) = match step {
             Step::Text(written) => {
@@ -143,18 +105,17 @@ fn expression(text: &mut String, rewrite: &Rewrite<RelationName>) {
                 let _ = write!(text, "({factset}, {computed})");
             }
             Rewrite::Union(operands) => {
-                operator(&mut steps, operands.iter(), " | ", |operand| {
+                push_operands(&mut steps, operands.iter(), " | ", |operand| {
                     matches!(operand, Rewrite::Union(_))
                 });
             }
             Rewrite::Intersection(operands) => {
-                operator(&mut steps, operands.iter(), " & ", |operand| {
+                push_operands(&mut steps, operands.iter(), " & ", |operand| {
                     matches!(operand, Rewrite::Union(_) | Rewrite::Intersection(_))
                 });
             }
             Rewrite::Exclusion(base, excluded) => {
-                // Pushed last first, so the base is written first.
-                let excluded = alone(excluded);
+                let excluded = as_printed(excluded);
                 steps.push(Step::Node(
                     excluded,
                     matches!(
@@ -163,7 +124,7 @@ fn expression(text: &mut String, rewrite: &Rewrite<RelationName>) {
                     ),
                 ));
                 steps.push(Step::Text(" ! "));
-                let base = alone(base);
+                let base = as_printed(base);
                 steps.push(Step::Node(
                     base,
                     matches!(base, Rewrite::Union(_) | Rewrite::Intersection(_)),
@@ -173,9 +134,7 @@ fn expression(text: &mut String, rewrite: &Rewrite<RelationName>) {
     }
 }
 
-/// Pushes `operands` joined by `symbol`, last first, so the first is
-/// written first.
-fn operator<'r>(
+fn push_operands<'r>(
     steps: &mut Vec<Step<'r>>,
     operands: impl DoubleEndedIterator<Item = &'r Rewrite<RelationName>>,
     symbol: &'static str,
@@ -185,14 +144,12 @@ fn operator<'r>(
         if i > 0 {
             steps.push(Step::Text(symbol));
         }
-        let operand = alone(operand);
+        let operand = as_printed(operand);
         steps.push(Step::Node(operand, needs_parentheses(operand)));
     }
 }
 
-/// What `rewrite` prints as: past any union or intersection of one operand,
-/// which prints as its operand.
-fn alone(mut rewrite: &Rewrite<RelationName>) -> &Rewrite<RelationName> {
+fn as_printed(mut rewrite: &Rewrite<RelationName>) -> &Rewrite<RelationName> {
     while let Rewrite::Union(operands) | Rewrite::Intersection(operands) = rewrite
         && let [operand] = &operands[..]
     {

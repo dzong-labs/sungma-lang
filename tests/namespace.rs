@@ -1,5 +1,3 @@
-//! Namespaces are checked whole when declared.
-
 use sungma_lang::{
     name::{NamespaceName, RelationName, quote},
     namespace::{Constraint, DEFAULT_REWRITE_DEPTH, Declared, Namespace, NamespaceError, Problem},
@@ -11,12 +9,10 @@ use sungma_lang::{
 
 type TestResult<T = ()> = Result<T, Box<dyn std::error::Error + Send + Sync>>;
 
-/// Parses and checks the document.
 fn load(text: &str) -> Result<(), Refusal> {
     parse(text).map(|_| ())
 }
 
-/// The one namespace error a document is refused with.
 fn refused(text: &str) -> TestResult<NamespaceError> {
     match parse(text).map_err(|Problems(errors)| <[_; 1]>::try_from(errors)) {
         Err(Ok([error])) => match error.kind {
@@ -27,12 +23,10 @@ fn refused(text: &str) -> TestResult<NamespaceError> {
     }
 }
 
-/// Relation `relation` reading `this`, taking identities.
 fn stored<R>(relation: R) -> Declared<R, &'static str> {
     (relation, This, vec![Constraint::Identity])
 }
 
-/// Relation `relation`, computed by `rewrite`.
 fn computed<R>(relation: R, rewrite: Rewrite<R>) -> Declared<R, &'static str> {
     (relation, rewrite, vec![])
 }
@@ -143,12 +137,10 @@ fn relations_sharing_a_target_are_no_cycle() {
     assert!(load(text).is_ok());
 }
 
-/// A chain of single-operand unions, `levels` deep counting the leaf.
 fn nested(levels: usize) -> Rewrite<&'static str> {
     nested_in(levels, |rewrite| Union(nonempty![rewrite]))
 }
 
-/// A chain of `wrap`s around `this`, `levels` deep counting the leaf.
 fn nested_in(
     levels: usize,
     wrap: fn(Rewrite<&'static str>) -> Rewrite<&'static str>,
@@ -156,7 +148,6 @@ fn nested_in(
     (1..levels).fold(This, |rewrite, _| wrap(rewrite))
 }
 
-/// Checks a namespace declaring `deep` as `rewrite`, with its problems.
 fn declare(rewrite: Rewrite<&'static str>) -> Result<(), Vec<NamespaceError>> {
     Namespace::<_, &str>::new(vec![("deep", rewrite, vec![Constraint::Identity])])
         .map(|_| ())
@@ -214,8 +205,6 @@ fn a_namespace_built_with_a_relation_twice_is_refused() {
     );
 }
 
-/// A namespace built in code bypasses the document limit, so its checks must
-/// hold up at any size: a chain far longer than a document allows.
 #[test]
 fn a_long_chain_built_in_code_is_checked_without_a_crash() {
     let count = 100_000;
@@ -308,7 +297,6 @@ fn a_namespace_keeps_its_declaration_order() -> TestResult {
 
 #[test]
 fn a_cycle_path_stays_within_its_relations() -> TestResult {
-    // a and b reach each other; b also leads out to c, which leads nowhere back.
     let Problems(problems) = Namespace::new(vec![
         computed(0, Computed(1)),
         computed(1, Union(nonempty![Computed(2), Computed(0)])),
@@ -322,9 +310,6 @@ fn a_cycle_path_stays_within_its_relations() -> TestResult {
     assert_eq!(*error, names(&["0", "1", "0"]));
     Ok(())
 }
-
-// Constraints: a relation that reads `this` declares the kinds of subject
-// its facts may bind, and only such a relation declares them.
 
 #[test]
 fn a_relation_reading_this_without_constraints_is_refused() -> TestResult {
@@ -456,8 +441,6 @@ fn a_namespace_may_be_named_identity() {
     assert!(load("namespace: identity\n  owner<@identity, identity>\n").is_ok());
 }
 
-/// The checks that reach past a namespace answer for its own references,
-/// and leave the rest to the caller's answer.
 #[test]
 fn references_ask_the_caller_about_other_namespaces() -> TestResult {
     let namespace = Namespace::new(vec![
@@ -631,9 +614,6 @@ fn a_namespace_lists_the_namespaces_its_constraints_name_once() -> TestResult {
     Ok(())
 }
 
-/// The namespaces references judge: a constraint's `namespace#relation`,
-/// and each a followed factset takes, but not one only a plain resource
-/// constraint names.
 #[test]
 fn a_namespace_lists_the_namespaces_its_references_judge_once() -> TestResult {
     let namespace = Namespace::new(vec![
@@ -663,14 +643,15 @@ fn a_namespace_lists_the_namespaces_its_references_judge_once() -> TestResult {
             vec![],
         ),
     ])?;
-    assert_eq!(namespace.judged(), [&"group", &"folder"]);
+    assert_eq!(
+        namespace.namespaces_of_referenced_relations(),
+        [&"group", &"folder"]
+    );
     let plain = Namespace::new(vec![("owner", This, vec![Constraint::Resource("drive")])])?;
-    assert!(plain.judged().is_empty());
+    assert!(plain.namespaces_of_referenced_relations().is_empty());
     Ok(())
 }
 
-/// A namespace built in code bypasses the document limit, so a relation
-/// with a great many constraints is checked without a crash.
 #[test]
 fn many_constraints_built_in_code_are_checked() -> TestResult {
     let mut constraints: Vec<_> = (0..100_000).map(Constraint::Resource).collect();
