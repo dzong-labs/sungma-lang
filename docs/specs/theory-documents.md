@@ -14,7 +14,7 @@ A document is applied, like a DDL script: Sungma checks each namespace and store
 
 ## Why a theory
 
-In logic, a theory is a set of sentences closed under deduction. Here the sentences are rewrites. When rewrites are combined with fact tuples, a graph is formed from which each subjectset's closure may be deduced. [Checks](#checks) keep that true.
+In logic, a theory is a set of sentences closed under deduction. Here the sentences are rewrites. When rewrites are combined with fact tuples, a graph is formed from which each subjectset's closure may be deduced. [Checks](#checks) keep that true of the rewrites alone. Facts can still form a cycle through an exclusion, and Check gives an error for a subject whose membership hangs on one, as [its document](https://github.com/dzong-labs/sungma-check/blob/main/docs/check-assume-guarantee.md#model) says.
 
 ## TDL
 
@@ -107,14 +107,14 @@ factset             = relation name ;
 `!` (exclusion) binds tightest, then `&` (intersection), then `|` (union), each reading left to right: `a | b & c` is `a | (b & c)`, and `a ! b ! c` is `(a ! b) ! c`.
 
 - A name is the longest run of name characters, so `thisone` is one name.
-- A run of one operator is one node: `a | b | c` is one union of three.
-- Parentheses are kept: `(a | b) | c` is a union whose first operand is a union.
+- A run of `|` or `&` is one node: `a | b | c` is one union of three. An exclusion always has two sides, so `a ! b ! c` is two exclusions, one inside the other.
+- Parentheses only group, and aren't kept themselves. `(a | b) | c` is a union whose first operand is a union, and `(a & b) | c` is the same rewrite as `a & b | c`.
 
 ## Meaning
 
 A relation's rewrite defines the closure of each of its subjectsets. Each kind of term adds subjects:
 
-- `this` adds the subjects bound by the subjectset's own facts.
+- `this` adds the subjects bound by the subjectset's own facts, and the closure of each subjectset among them.
 - A computed subjectset adds the closure of the named relation on the same resource.
 - A fact-to-subjectset reads the facts on the same resource under the factset relation. For each subject they bind, it adds the closure of the followed relation on that subject's resource. An identity has no resource, so it adds nothing.
 
@@ -133,7 +133,7 @@ The theory name is a namespace prefix. The parser prepends it and a dot to each 
 - A `theory:` line applies to every namespace name below it until the next `theory:` line or the end of the document, so one document can hold several theories. Under `theory: x`, `y.z` means `x.y.z`. A theory may open more than one section.
 - Namespaces before the first `theory:` line get no prefix. Their names are written fully qualified.
 - Dotted and undotted always describe the fully qualified name: `a` is undotted, and `c.d` is dotted, even when it's written `d` under `theory: c`.
-- In a constraint, `..` before a namespace name means the name is a fully qualified namespace outside the theory. Under `theory: drive`, `<file>` means `drive.file`, `<..file>` means `file`, and `<..io.file#owner>` means `io.file#owner`. Outside any theory, `..` changes nothing.
+- In a constraint, `..` before a namespace name means the name is already fully qualified, so it gets no prefix. It's how a constraint names a namespace outside the theory. Under `theory: drive`, `<file>` means `drive.file`, `<..file>` means `file`, and `<..io.file#owner>` means `io.file#owner`. Outside any theory, `..` changes nothing.
 - Rewrites name only relations, so the prefix never touches them.
 
 Once parsed, every namespace name is fully qualified.
@@ -189,7 +189,7 @@ namespace: group
 A document is rejected if it breaks a rule of TDL, declares one namespace twice by its full name, or holds a namespace that fails a check:
 
 - a relation is declared twice;
-- a rewrite nests deeper than the depth limit (a leaf or a run of `|` or `&` is one level, and each `!` adds one), or groups parentheses deeper than it;
+- a rewrite nests deeper than the depth limit, or nests parentheses that only group deeper than it. A term is one level. A run of `|` or `&`, and each `!`, is one level more than its deepest operand. Parentheses add no level, and are counted on their own;
 - a computed subjectset or a factset names an undeclared relation;
 - a rewrite reads `this` without constraints, or a relation declares constraints without reading `this`;
 - a constraint names its own namespace with a relation it doesn't declare;
@@ -204,16 +204,18 @@ The parser works like a compiler. It compiles each namespace on its own and trus
 
 Alongside each namespace, the parser returns its references to other namespaces, like an object file's list of external symbols:
 
-- each namespace a constraint names, with the relation when the constraint names one, such as `group` and `group#member`;
+- each namespace a constraint names, with the relation when the constraint names one: `<group>` refers to `group`, and `<group#member>` to `group#member` alone;
 - each namespace a fact-to-subjectset follows into, with the followed relation: in `file`, with `parent<folder>`, `(parent, viewer)` refers to `folder#viewer`.
 
 Each reference appears once, by its fully qualified name. A reference to the namespace itself isn't listed, since the parser has already checked it.
 
+A caller that expects a single namespace can parse the document as one. A document of several is then refused, and warnings aren't returned.
+
 ## Warnings
 
-A warning marks something legal that probably isn't what the author meant. It never refuses a document. The parser returns its warnings alongside the namespaces, each with a line, a column and the namespace's full name, and the caller decides what to do with them. The parser warns when:
+A warning marks something legal that probably isn't what the author meant. It never refuses a document. The parser returns its warnings alongside the namespaces, each with a line, a column and the namespace's full name, where it has one, and the caller decides what to do with them. The parser warns when:
 
-- a constraint written without `..` names a namespace that isn't in the document, such as `<grop#member>` under a theory with a `group` namespace. A constraint written with `..` says on purpose that the namespace is outside, so it doesn't warn;
+- a constraint written without `..` names a namespace that isn't in the document, such as `<grop#member>` under a theory with a `group` namespace. A constraint written with `..` gives the full name on purpose, so it doesn't warn;
 - `..` appears outside any theory, where it changes nothing;
 - a theory opens more than one section;
 - a namespace declares no relations.
@@ -227,23 +229,24 @@ A warning marks something legal that probably isn't what the author meant. It ne
 
 ## Errors
 
-Errors are reported as they are encountered in the document, up to the error limit, then one that says there were more. Each carries a line, a column counted in characters from 1, and the namespace's full name, where it has them. A whole-namespace problem, such as a cycle, is reported at its relation:
+Errors are reported as they are encountered in the document, up to the error limit, then one that says there were more. Each carries a line, a column counted in Unicode scalar values from 1, and the namespace's full name, where it has them. A whole-namespace problem, such as a cycle, is reported at its relation:
 
 - A syntax error stops its rewrite, and parsing goes on with the next relation.
-- A constraint list is closed when a `>` comes before the next `<`, header or end. In a closed list nothing starts a relation. In one left open, a name followed by `<` or `:` does.
+- After an error in a header's name, the relations or namespaces below it are still read. After stray text inside a namespace, parsing goes on with the next relation or header, and after stray text outside one, with the next header.
+- A constraint list is closed when a `>` comes before the next `<`, header or end. In a closed list nothing starts a relation. In one left open, a name followed by `<` or `:` does. After an error in a closed list, parsing goes on after its `>`, and after one in a list left open, with the next relation.
 - A relation whose rewrite fails is still declared, so references to it don't dangle.
 - Relations that reach each other report one cycle, at the first one the check meets, with the full path back to it.
 
 Each error is a variant of one enum, carrying the names involved. There are no string codes.
 
-An error quotes at most 64 bytes, cut at a character boundary and marked as cut, with control and invisible or reordering characters, such as U+202E and U+200B, escaped. Errors reach logs, terminals and UIs, where a raw quote could forge a line, recolor a terminal or reorder text. Names in errors are quoted too, so a long namespace name can appear cut.
+A quote in an error or a warning is at most 64 bytes, its escapes and the mark that shows a cut included. It's cut at a character boundary, with control and invisible or reordering characters, such as U+202E and U+200B, escaped. Errors and warnings reach logs, terminals and UIs, where a raw quote could forge a line, recolor a terminal or reorder text. Names are quoted too, in errors and in warnings, so a long namespace name can appear cut.
 
 ## Printing
 
 The printer only prints. It doesn't check what it's given, and it never refuses. Namespaces the parser accepted print as a document that parses back as equal namespaces, and the same namespaces always print as the same text.
 
 - Undotted namespaces print first, sorted, with no `theory:` line above them. They must come first, or they would read as part of the theory above them.
-- Then each theory prints once, sorted by name: its `theory:` line, then its namespaces, sorted, with the theory name and its dot taken off. `x.y.z` prints as `y.z` under `theory: x`. A constraint that names a namespace outside its own namespace's theory prints with `..`.
+- Then each theory prints once, sorted by name: its `theory:` line, then its namespaces, sorted, with the theory name and its dot taken off. `x.y.z` prints as `y.z` under `theory: x`. A constraint that names a namespace outside its own namespace's theory prints with `..`. In an undotted namespace, which has no theory, constraints print without it.
 - Within a namespace, relations print sorted by name, and constraints sorted as written, each comparing bytes. An author's order, comments and line breaks are lost.
 - Each relation is one line, indented two spaces, with one space after each colon and comma and around each operator. `: this` is left out, since `this` is implicit when no rewrite is provided.
 - Parentheses print only where the grammar needs them: a union inside a union, a union or intersection inside an intersection or on the left of `!`, and any operator on the right of `!`.
@@ -270,28 +273,29 @@ The parser takes untrusted input in a security system, so its tests cover hostil
 2. An empty document, or one of only comments, is refused. A namespace without relations parses.
 3. `this` is implicit when no rewrite is provided, and a relation with no constraints is computed.
 4. A rewrite on its relation's line, on the next line, or wrapped parses the same.
-5. A comment at the end of any line changes nothing. A `#` outside a constraint is refused.
+5. Lines may end in CRLF. A comment at the end of any line changes nothing. A `#` outside a constraint is refused.
 6. A quote, an escape, a number, a NUL, a byte-order mark, or any other character outside the grammar is refused.
-7. A rewrite left open, or a missing namespace name, doesn't swallow the next relation or `namespace:`.
+7. A rewrite left open, or a missing namespace name, doesn't swallow the next relation or `namespace:`. `Namespace:` and `Theory:` aren't headers.
 8. A document with one bad namespace declares none.
 
 #### Theory name
 
 1. The prefix applies to every namespace name in a section's headers and constraints, never to `@identity` or rewrites.
-2. Under a theory, `..` before a constraint's namespace name means a fully qualified namespace outside the theory, and the printer writes `..` where a constraint points outside its namespace's theory.
+2. Under a theory, `..` before a constraint's namespace name means the name is already fully qualified, and the printer writes `..` where a constraint points outside its namespace's theory.
 3. Each `theory:` line applies until the next one, and namespaces before the first get no prefix.
-4. A theory name with a dot is refused.
+4. A theory name with a dot is refused, and so is a theory section without a namespace.
+5. One namespace declared twice is refused, also when its two headers spell it differently, such as `t.a` and `a` under `theory: t`.
 
 #### Names
 
-1. Names follow the grammar. `.a`, `a.`, `a..b` and `a.1b` are refused.
+1. Names follow the grammar. `.a`, `a.`, `a..b` and `a.1b` are refused, and so are spaces inside a name.
 2. `this` in any casing is refused as a relation name, a namespace segment and a theory name, so `namespace: this`, `namespace: a.this` and the constraint `<this>` are refused. `this`, `namespace` and `theory` in any casing are refused as relation names; `namespace` and `theory` are allowed as namespace names and in constraints.
 3. The `sungma` first segment is enforced at write time, as [Sungma's own authorization](https://github.com/dzong-labs/Sungma/blob/main/docs/specs/sungma-authorization.md#protected-namespaces) says, so the parser reads Sungma's own namespaces.
 4. Checked names refuse `"`, `:`, `#`, whitespace and control characters.
 
 #### Grammar
 
-1. Precedence, left-to-right reading, runs as one node, kept parentheses, and longest-match names.
+1. Precedence, left-to-right reading, runs of `|` and `&` as one node, parentheses that only group, and longest-match names.
 2. A syntax error names what was expected and what was found.
 
 #### Checks
@@ -329,7 +333,7 @@ The parser takes untrusted input in a security system, so its tests cover hostil
 
 #### Round trips
 
-1. Generated namespaces, with no theory, one, and several, reaching both depth limits, with wide runs and every kind of constraint: print, parse and print again gives equal namespaces and the same text.
+1. Generated namespaces, with no theory, one, and several, reaching the limit on levels, with wide runs and every kind of constraint: print, parse and print again gives equal namespaces and the same text.
 2. Rewrite text generated from the grammar's tokens parses, prints and parses to an equal tree.
 
 #### Hostile input
