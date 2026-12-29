@@ -59,7 +59,7 @@ NIGHTLY=nightly-2026-10-01 scripts/fuzz.sh 60
 
 ## Tests
 
-Tests come with the change, written first where you can. New behaviour gets tests of that behaviour, and a bug fix gets a test that fails without the fix. A pull request that adds functionality without tests won't merge.
+Tests come with the change, written first where you can. New behaviour gets tests of that behaviour, and a bug fix gets a test that fails without the fix. A pull request that adds functionality without tests won't merge. Tests that a broken parser can make very slow go in `tests/tdl_large.rs`. `cargo test` runs it after `tests/tdl.rs` and stops at the first file that fails, so mutation tests don't time out on them.
 
 ## Code and docs
 

@@ -922,6 +922,18 @@ namespace: empty
         warning.to_string(),
         "line 1, column 1: namespace 'a' declares no relations"
     );
+    let shown: Vec<_> = tdl::parse("namespace: a\n  r<b, ..c>\n")?
+        .warnings
+        .iter()
+        .map(ToString::to_string)
+        .collect();
+    assert_eq!(
+        shown,
+        [
+            "line 2, column 5: namespace 'a': a constraint names namespace 'b', which isn't in the document; '..' before it marks a namespace outside",
+            "line 2, column 8: namespace 'a': '..' outside any theory changes nothing",
+        ]
+    );
     refused("namespace: a\nnamespace: b\n  r: x\n")?;
     assert!(warnings(DRIVE)?.is_empty());
     assert!(warnings(SAMPLE)?.is_empty());
@@ -1756,6 +1768,22 @@ fn errors_name_their_place_and_namespace() -> TestResult {
         error.to_string(),
         "line 2, column 12: 't.1a' is not a valid name"
     );
+    for (text, shown) in [
+        (
+            "namespace: t\n  a-b<@identity>\n",
+            "line 2, column 3: namespace 't': 'a-b' is not a valid name",
+        ),
+        (
+            "namespace: t\n  r<a-b>\n",
+            "line 2, column 5: namespace 't', relation 'r': 'a-b' is not a valid name",
+        ),
+        (
+            "namespace: t\n  a: b\n  b: a\n",
+            "line 2, column 3: namespace 't': rewrite cycle: a -> b -> a",
+        ),
+    ] {
+        assert_eq!(only(text)?.to_string(), shown, "{text:?}");
+    }
     Ok(())
 }
 
@@ -2509,32 +2537,6 @@ fn right_grouped(levels: usize) -> String {
     )
 }
 
-fn printed_at(bytes: usize) -> String {
-    const HEADER: &str = "namespace: t\n";
-    const RELATION_LINE_BYTES: usize = 22;
-    const SHORTEST_LAST_LINE_BYTES: usize = 15;
-    let count = (bytes - HEADER.len() - SHORTEST_LAST_LINE_BYTES) / RELATION_LINE_BYTES;
-    let rest = bytes - HEADER.len() - RELATION_LINE_BYTES * count - SHORTEST_LAST_LINE_BYTES;
-    assert!(rest < MAX_RELATION_BYTES);
-    let relations: String = (0..count)
-        .map(|i| format!("  r{i:07}<@identity>\n"))
-        .collect();
-    let text = format!("{HEADER}{relations}  z{}<@identity>\n", "z".repeat(rest));
-    assert_eq!(text.len(), bytes);
-    text
-}
-
-#[test]
-fn the_printer_has_no_size_limit() -> TestResult {
-    let text = printed_at(LARGE + 1);
-    let documents = parsed(&text)?;
-    let printed = print(&documents);
-    assert_eq!(printed, text);
-    let again = tdl::parse_one(&printed)?;
-    assert!(same(&documents, &[again]));
-    Ok(())
-}
-
 const NAMES: [&str; 4] = ["r0", "r1", "r2", "r3"];
 
 fn leaf(at: usize) -> BoxedStrategy<Rewrite<RelationName>> {
@@ -2959,19 +2961,6 @@ fn a_list_left_open_doesnt_swallow_the_next_relation() -> TestResult {
         let error = only(text)?;
         assert_eq!(error.relation.as_deref(), Some("o"), "{text:?}");
     }
-    Ok(())
-}
-
-#[test]
-fn many_lists_left_open_are_read_in_linear_time() -> TestResult {
-    let text = format!(
-        "namespace: t\n{}{}",
-        "  a<b\n".repeat(150_000),
-        "  c: d\n".repeat(150_000)
-    );
-    let start = Instant::now();
-    refused(&text)?;
-    assert!(start.elapsed() < LINEAR_TIME_BOUND);
     Ok(())
 }
 
