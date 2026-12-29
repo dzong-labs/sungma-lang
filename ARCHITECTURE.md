@@ -12,7 +12,7 @@ Each part has one job, and depends only on those above it.
 - `namespace`: a namespace's relations, rewrites and constraints, checked whole when it's built. It knows no other namespace, so it answers what it refers to and leaves resolving that to the caller.
 - `identifiers`: maps a namespace in names to one in ids, with ids from a lookup the caller injects.
 - `compiler`: a rewrite that holds ids as bytecode, and bytecode as bytes, as [the compiler's guarantees](docs/compiler-assume-guarantee.md) describe.
-- `tdl`: the parser and printer of TDL, as [the TDL specification](docs/specs/theory-documents.md) describes.
+- `tdl`: the parser and printer of TDL, as [the TDL specification](docs/specs/theory-documents.md) and [their guarantees](docs/parser-assume-guarantee.md) describe.
 
 Rewrites and namespaces are generic over how relations and namespaces are named, so a caller can hold them by name or by an id of its own.
 
