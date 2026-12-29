@@ -83,9 +83,9 @@ A reader also has to give back the bytecode that was stored, for the relation it
 | CG4 | The encoder refuses exactly when some count doesn't fit. | CE8, CE9 |
 | CG5 | Reading the bytes gives back the integers. | The examples of the bytecode document, and CE7 |
 | CG6 | The encoder is a function. | |
-| CG7 | The encoder ends, takes a number of steps in line with the size, and writes at most three integers for each node. | CE8, for the call stack |
+| CG7 | The encoder ends, takes a number of steps in line with the size, keeps a stack of its own no longer than the size, and writes at most three integers for each node. | CE8, for the call stack |
 
-The proof is of a model of the compiler. That the code does what the model does is shown by tests: the code and the model agree on random trees, and on every edge case below.
+The [proof](../proofs/README.md) is of a model of the compiler. That the code does what the model does is shown by tests: the code and the model agree on random trees, and on every edge case below.
 
 ## Edge cases
 

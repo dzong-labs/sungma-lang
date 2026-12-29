@@ -1,0 +1,36 @@
+name: Proofs
+
+on:
+  push:
+    branches: [ "main" ]
+  pull_request:
+    branches: [ "main" ]
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  proofs-passed:
+    name: proofs passed
+    runs-on: ubuntu-latest
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      with:
+        persist-credentials: false
+    - name: Require every proof file to be imported
+      working-directory: proofs
+      run: |
+        diff <(find SungmaLang -name '*.lean' | sed 's|\.lean$||; s|/|.|g; s|^|import |' | sort) \
+          <(grep '^import SungmaLang\.' SungmaLang.lean | sort)
+    - uses: leanprover/lean-action@841eaf6e2f0625d0822542fb7d8c2ebde453927c # v1.8.0
+      with:
+        lake-package-directory: proofs
+        auto-config: false
+        build: true
+        build-args: --wfail
+        axiom-audit: true
+        use-github-cache: false

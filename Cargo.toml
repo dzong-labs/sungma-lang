@@ -5,7 +5,7 @@ edition = "2024"
 description = "Sungma's namespace language: parser, printer and rewrite semantics"
 license = "Apache-2.0"
 repository = "https://github.com/dzong-labs/sungma-lang"
-exclude = ["/.github", "/.githooks", "/.vscode", "/docs", "/fuzz", "/scripts"]
+exclude = ["/.github", "/.githooks", "/.vscode", "/docs", "/fuzz", "/proofs", "/scripts"]
 
 # Sungma-lang's own code is safe Rust, tests included; only dependencies may use
 # unsafe.
