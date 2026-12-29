@@ -233,7 +233,7 @@ fn a_relation_inside_a_rewrite_ends_it() -> TestResult {
         assert_eq!(first.relation.as_deref(), Some("r"), "{expression}");
         assert_eq!(
             first.kind.to_string(),
-            format!("expected {}, found the end", grammar::TERM),
+            format!("expected {}, found 'a'", grammar::TERM),
             "{expression}"
         );
     }
@@ -917,9 +917,10 @@ namespace: empty
         .into_iter()
         .next()
         .ok_or("no warning")?;
+    assert_eq!(warning.namespace.as_deref(), Some("a"));
     assert_eq!(
         warning.to_string(),
-        "line 1, column 1: namespace 'a': namespace 'a' declares no relations"
+        "line 1, column 1: namespace 'a' declares no relations"
     );
     refused("namespace: a\nnamespace: b\n  r: x\n")?;
     assert!(warnings(DRIVE)?.is_empty());
@@ -1054,7 +1055,7 @@ fn a_rewrite_ends_at_the_next_theory_line() -> TestResult {
     assert_eq!(rewrite_of(b, "s")?, This);
     let error = only("namespace: a\n  r<@identity>: this |\ntheory: t\nnamespace: b\n")?;
     assert_eq!(error.place, place(3, 1));
-    assert!(error.to_string().contains("found the end"), "{error}");
+    assert!(error.to_string().contains("found 'theory'"), "{error}");
     Ok(())
 }
 
@@ -1609,14 +1610,15 @@ fn every_problem_is_reported_in_document_order_once() -> TestResult {
         ],
         "{errors:?}"
     );
-    let messages = || -> TestResult<Vec<String>> {
-        Ok(refused(text)?.iter().map(ToString::to_string).collect())
-    };
-    let first = messages()?;
+    let first = messages(text)?;
     for _ in 0..10 {
-        assert_eq!(messages()?, first);
+        assert_eq!(messages(text)?, first);
     }
     Ok(())
+}
+
+fn messages(text: &str) -> TestResult<Vec<String>> {
+    Ok(refused(text)?.iter().map(ToString::to_string).collect())
 }
 
 fn capped(text: &str, cap: usize) -> TestResult<Vec<TdlError>> {
@@ -1741,17 +1743,18 @@ fn errors_name_their_place_and_namespace() -> TestResult {
     let error = only("theory: io\nnamespace: t\n  r<@identity>\n  r<@identity>")?;
     assert_eq!(
         error.to_string(),
-        "line 4, column 3: namespace 'io.t', relation 'r': relation 'r' is declared more than once"
+        "line 4, column 3: namespace 'io.t': relation 'r' is declared more than once"
     );
     let error = only("theory: t\nnamespace: a\nnamespace: a")?;
+    assert_eq!(error.namespace.as_deref(), Some("t.a"));
     assert_eq!(
         error.to_string(),
-        "line 3, column 1: namespace 't.a': namespace 't.a' is declared twice"
+        "line 3, column 1: namespace 't.a' is declared twice"
     );
     let error = only("theory: t\nnamespace: 1a")?;
     assert_eq!(
         error.to_string(),
-        "line 2, column 12: namespace 't.1a': 't.1a' is not a valid name"
+        "line 2, column 12: 't.1a' is not a valid name"
     );
     Ok(())
 }
@@ -1836,7 +1839,11 @@ fn a_huge_malformed_relation_name_is_quoted_cut_in_every_problem() -> TestResult
 
 #[test]
 fn an_error_escapes_hidden_characters() -> TestResult {
-    for code in [0x07, 0x1b, 0x7f, 0x9b, 0x200b, 0x202e, 0xfeff, 0x2066] {
+    for code in [
+        0x07, 0x1b, 0x7f, 0x9b, 0x200b, 0x202e, 0xfeff, 0x2066, 0xa0, 0x1680, 0x2000, 0x2003,
+        0x200a, 0x202f, 0x205f, 0x3000, 0x2800, 0x3164, 0x115f, 0x13430, 0x13441, 0x13442, 0x16fe4,
+        0x1d159,
+    ] {
         let c = char::from_u32(code).ok_or("a character")?;
         for text in [
             format!("namespace: t\n  r<@identity>: a{c}b"),
@@ -1853,6 +1860,9 @@ fn an_error_escapes_hidden_characters() -> TestResult {
             );
         }
     }
+    for plain in ["a b", " !\"#$%&'()*+,-./0123456789:;<=>?", "@[\\]^_`{|}~"] {
+        assert_eq!(sungma_lang::name::quote(plain), plain);
+    }
     Ok(())
 }
 
@@ -1863,8 +1873,8 @@ fn a_refusal_joins_its_errors() -> TestResult {
         .ok_or("parsed")?;
     assert_eq!(
         refusal.joined("; "),
-        "line 2, column 3: namespace 't', relation 'a': relation 'a' references 'x', which the namespace doesn't declare; \
-         line 3, column 3: namespace 't', relation 'b': relation 'b' references 'y', which the namespace doesn't declare"
+        "line 2, column 3: namespace 't': relation 'a' references 'x', which the namespace doesn't declare; \
+         line 3, column 3: namespace 't': relation 'b' references 'y', which the namespace doesn't declare"
     );
     Ok(())
 }
@@ -1876,9 +1886,9 @@ fn a_refused_document_shows_one_error_per_line() -> TestResult {
         .ok_or("parsed")?;
     assert_eq!(
         refusal.to_string(),
-        "line 2, column 3: namespace 't', relation 'a': relation 'a' references 'x', \
+        "line 2, column 3: namespace 't': relation 'a' references 'x', \
          which the namespace doesn't declare\n\
-         line 3, column 3: namespace 't', relation 'b': relation 'b' references 'y', \
+         line 3, column 3: namespace 't': relation 'b' references 'y', \
          which the namespace doesn't declare"
     );
     Ok(())
@@ -2842,5 +2852,255 @@ fn a_namespace_built_far_larger_than_a_document_is_checked_without_a_crash() -> 
     let Problems(problems) = Namespace::new(ring).err().ok_or("a ring is a cycle")?;
     assert_eq!(problems.len(), 1);
     assert!(start.elapsed() < LINEAR_TIME_BOUND);
+    Ok(())
+}
+
+#[test]
+fn a_failed_check_doesnt_hide_the_references_to_its_own_namespace() -> TestResult {
+    assert_eq!(
+        messages(
+            "namespace: folder
+  parent<folder>
+  owner<folder#nope>
+  viewer: (parent, gone)
+  x: missing
+"
+        )?,
+        [
+            "line 3, column 3: namespace 'folder': relation 'owner' has constraint 'folder#nope', whose namespace doesn't declare its relation".to_owned(),
+            "line 4, column 3: relation 'viewer' follows 'gone', which namespace 'folder' doesn't declare".to_owned(),
+            "line 5, column 3: namespace 'folder': relation 'x' references 'missing', which the namespace doesn't declare".to_owned(),
+        ]
+    );
+    Ok(())
+}
+
+#[test]
+fn a_reference_repeated_by_a_duplicate_is_reported_once() -> TestResult {
+    for text in [
+        "namespace: t\n  r<t#x, t#x>\n",
+        "namespace: t\n  r<t#x>\n  r<t#x>\n",
+        "namespace: t\n  p<t>\n  r: (p, x)\n  r: (p, x)\n",
+    ] {
+        let found = messages(text)?;
+        assert_eq!(found.len(), 2, "{text:?}: {found:?}");
+    }
+    let found = messages("namespace: t\n  p<t>\n  p<b>\n  r: (p, x)\n")?;
+    assert_eq!(found.len(), 2, "{found:?}");
+    let found = messages("namespace: t\n  p<b>\n  p<t>\n  r: (p, x)\n")?;
+    assert_eq!(found.len(), 1, "{found:?}");
+    Ok(())
+}
+
+#[test]
+fn a_failed_relation_causes_no_further_reference_errors() -> TestResult {
+    for text in [
+        "namespace: t\n  p<t, !>\n  p2<!>\n  x<@identity>\n  r: (p, x) | (p2, x)\n",
+        "namespace: t\n  p<t>\n  x: (\n  r: (p, x)\n",
+    ] {
+        let errors = refused(text)?;
+        assert!(
+            errors
+                .iter()
+                .all(|error| matches!(error.kind, ErrorKind::Syntax { .. })),
+            "{text:?}: {errors:?}"
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn a_name_followed_by_a_colon_or_bracket_inside_a_list_is_one_error() -> TestResult {
+    for (text, column, message) in [
+        (
+            "namespace: f\n  o<@identity, group:member>\n",
+            21,
+            "expected ',' or '>', found ':'",
+        ),
+        (
+            "namespace: f\n  o<group#member:x>\n",
+            17,
+            "expected ',' or '>', found ':'",
+        ),
+        (
+            "namespace: f\n  o<@identity,\n    group:member>\n",
+            10,
+            "expected ',' or '>', found ':'",
+        ),
+        (
+            "namespace: f\n  o<a viewer: b>\n",
+            7,
+            "expected ',' or '>', found 'viewer'",
+        ),
+        (
+            "namespace: f\n  o<!, group:member>: this\n",
+            5,
+            "expected a constraint, found '!'",
+        ),
+    ] {
+        let error = only(text)?;
+        assert_eq!(error.relation.as_deref(), Some("o"), "{text:?}");
+        assert_eq!(error.place.map(|at| at.column), Some(column), "{text:?}");
+        assert_eq!(error.kind.to_string(), message, "{text:?}");
+    }
+    Ok(())
+}
+
+#[test]
+fn a_list_left_open_doesnt_swallow_the_next_relation() -> TestResult {
+    for text in [
+        "namespace: t\n  o<a\n  v<@identity>\n  r: v\n",
+        "namespace: t\n  o<a v<@identity>\n  r: v\n",
+        "namespace: t\n  o<a, v: w\n  w<@identity>\n  r: v\n",
+        "namespace: t\n  o<a\n  v: w\n  w<@identity>\n  r: v\n",
+        "namespace: t\n  o<a\n  v: v2\n  v2<@identity>\nnamespace: u\n  r<b>\n",
+        "namespace: t\n  o<a\nnamespace: u\n  r<b>\n",
+    ] {
+        let error = only(text)?;
+        assert_eq!(error.relation.as_deref(), Some("o"), "{text:?}");
+    }
+    Ok(())
+}
+
+#[test]
+fn many_lists_left_open_are_read_in_linear_time() -> TestResult {
+    let text = format!(
+        "namespace: t\n{}{}",
+        "  a<b\n".repeat(150_000),
+        "  c: d\n".repeat(150_000)
+    );
+    let start = Instant::now();
+    refused(&text)?;
+    assert!(start.elapsed() < LINEAR_TIME_BOUND);
+    Ok(())
+}
+
+#[test]
+fn a_theory_without_a_name_gives_its_namespaces_no_full_name() -> TestResult {
+    for text in [
+        "theory:\nnamespace: a\ntheory:\nnamespace: a\n",
+        "theory: 9\nnamespace: a\ntheory: 9\nnamespace: a\n",
+        "namespace: a\ntheory:\nnamespace: a\n",
+    ] {
+        let errors = refused(text)?;
+        assert!(
+            errors
+                .iter()
+                .all(|error| !matches!(error.kind, ErrorKind::DuplicateNamespace(_))),
+            "{text:?}: {errors:?}"
+        );
+    }
+    let errors = refused("theory:\nnamespace: a\nnamespace: a\n")?;
+    assert!(
+        errors
+            .iter()
+            .any(|error| matches!(error.kind, ErrorKind::DuplicateNamespace(_))),
+        "{errors:?}"
+    );
+    let found = messages("theory:\nnamespace: a\n  r<a#x>\n  s: y\n")?;
+    assert_eq!(
+        found,
+        [
+            "line 2, column 1: expected a theory name, found 'namespace'",
+            "line 3, column 3: relation 'r' has constraint 'a#x', whose namespace doesn't declare its relation",
+            "line 4, column 3: relation 's' references 'y', which the namespace doesn't declare",
+        ]
+    );
+    let errors = refused("theory:\nnamespace: 1a\n")?;
+    assert!(
+        errors.iter().all(|error| error.namespace.is_none()),
+        "{errors:?}"
+    );
+    Ok(())
+}
+
+#[test]
+fn a_namespace_without_a_name_isnt_named_in_its_errors() -> TestResult {
+    for text in [
+        "namespace:\n  r: x\n",
+        "theory: t\nnamespace:\n  r: x\n",
+        "namespace:\n  r<@identity>: this |\n",
+    ] {
+        let errors = refused(text)?;
+        assert_eq!(errors.len(), 2, "{text:?}: {errors:?}");
+        for error in errors {
+            assert_eq!(error.namespace, None, "{text:?}: {error}");
+            assert!(!error.to_string().contains("namespace ''"), "{error}");
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn a_rewrite_cut_short_names_what_cut_it() -> TestResult {
+    for (text, found) in [
+        (
+            "namespace: t\n  r<@identity>: this |\n  b<@identity>\n",
+            "'b'",
+        ),
+        (
+            "namespace: t\n  r<@identity>: this !\nnamespace: u\n",
+            "'namespace'",
+        ),
+        ("namespace: t\n  b<@identity>\n  r: (b,\n  c: b\n", "'c'"),
+        ("namespace: t\n  r<@identity>: this |\n", "the end"),
+    ] {
+        let error = only(text)?;
+        assert!(
+            error.kind.to_string().ends_with(&format!("found {found}")),
+            "{text:?}: {error}"
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn a_list_left_open_ends_at_a_header() -> TestResult {
+    let errors = refused("namespace: t\n  o<a\nnamespace: u\n  >\n")?;
+    let namespaces: Vec<_> = errors.iter().map(|e| e.namespace.as_deref()).collect();
+    assert_eq!(namespaces, [Some("t"), Some("u")], "{errors:?}");
+    Ok(())
+}
+
+#[test]
+fn a_long_relation_name_with_many_undeclared_references_is_refused_in_linear_time() -> TestResult {
+    let name = "r".repeat(LARGE / 2);
+    let constraints: Vec<_> = (0..100_000).map(|i| format!("n#r{i}")).collect();
+    let follows: Vec<_> = (0..100_000).map(|i| format!("(f, r{i})")).collect();
+    for text in [
+        format!("namespace: n\n  {name}<{}>\n", constraints.join(", ")),
+        format!("namespace: n\n  f<n>\n  {name}: {}\n", follows.join(" | ")),
+    ] {
+        let start = Instant::now();
+        refused(&text)?;
+        assert!(start.elapsed() < LINEAR_TIME_BOUND);
+    }
+    Ok(())
+}
+
+#[test]
+fn dots_under_a_theory_without_a_name_dont_name_an_unprefixed_namespace() -> TestResult {
+    for text in [
+        "theory:\nnamespace: a\n  r<..a#x>\n",
+        "theory:\nnamespace: a\n  p<..a>\n  v: (p, y)\n",
+        "theory:\nnamespace: a\n  r<a, ..a>\n",
+    ] {
+        let error = only(text)?;
+        assert_eq!(error.place, place(2, 1), "{text:?}: {error}");
+    }
+    assert_eq!(
+        messages("theory:\nnamespace: a\n  r<a#x>\n")?
+            .last()
+            .map(String::as_str),
+        Some(
+            "line 3, column 3: relation 'r' has constraint 'a#x', whose namespace doesn't declare its relation"
+        )
+    );
+    assert_eq!(
+        messages("theory:\nnamespace: a\n  r<..a, ..a>\n")?
+            .last()
+            .map(String::as_str),
+        Some("line 3, column 3: relation 'r' declares constraint '..a' more than once")
+    );
     Ok(())
 }

@@ -36,6 +36,48 @@ pub enum ErrorKind {
     DuplicateNamespace(String),
 }
 
+impl ErrorKind {
+    pub(crate) fn names_namespace(&self, namespace: &str) -> bool {
+        match self {
+            ErrorKind::DuplicateNamespace(name)
+            | ErrorKind::Namespace(NamespaceError::UndeclaredFollowed {
+                namespace: name, ..
+            }) => name == namespace,
+            ErrorKind::Name(error) => quoted_by(error) == namespace,
+            _ => false,
+        }
+    }
+
+    pub(crate) fn names_relation(&self, relation: &str) -> bool {
+        match self {
+            ErrorKind::Name(error) => quoted_by(error) == relation,
+            ErrorKind::Namespace(error) => match error {
+                NamespaceError::DuplicateRelation(name)
+                | NamespaceError::Unconstrained(name)
+                | NamespaceError::ConstrainedComputed(name)
+                | NamespaceError::DanglingReference { relation: name, .. }
+                | NamespaceError::DuplicateConstraint { relation: name, .. }
+                | NamespaceError::UndeclaredConstraint { relation: name, .. }
+                | NamespaceError::UndeclaredFollowed { relation: name, .. } => name == relation,
+                NamespaceError::RewriteCycle { path } => {
+                    path.first().is_some_and(|name| name == relation)
+                }
+                NamespaceError::TooDeep(_)
+                | NamespaceError::TooManyProblems(_)
+                | NamespaceError::RelationsMappedAlike(_)
+                | NamespaceError::NamespacesMappedAlike(_) => false,
+            },
+            _ => false,
+        }
+    }
+}
+
+fn quoted_by(error: &NameError) -> &str {
+    match error {
+        NameError::Invalid(name) | NameError::TooLong(name, _) | NameError::Reserved(name) => name,
+    }
+}
+
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(crate) enum Token {
     This,
@@ -70,9 +112,10 @@ pub(crate) struct Lexeme<'a> {
 
 impl Lexeme<'_> {
     fn found(&self) -> String {
-        match self.token {
-            Token::End => "the end".to_owned(),
-            _ => format!("'{}'", quote(self.text)),
+        if self.text.is_empty() {
+            "the end".to_owned()
+        } else {
+            format!("'{}'", quote(self.text))
         }
     }
 }
