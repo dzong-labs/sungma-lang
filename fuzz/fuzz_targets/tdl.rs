@@ -1,7 +1,3 @@
-//! Runs the TDL parser on arbitrary bytes: it must never panic, overflow its
-//! stack or abort, and the namespaces it accepts must print as a document
-//! that parses back equal, and print the same again.
-
 #![no_main]
 
 use libfuzzer_sys::fuzz_target;
@@ -15,8 +11,6 @@ fn print(documents: &[NamespaceDocument]) -> String {
     tdl::print(&namespaces)
 }
 
-/// Each namespace's relations, with their constraints, sorted, so documents
-/// compare by what they declare.
 fn declared(documents: &[NamespaceDocument]) -> Vec<String> {
     let mut declared: Vec<_> = documents
         .iter()

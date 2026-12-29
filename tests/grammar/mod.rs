@@ -1,14 +1,9 @@
-//! The rewrite grammar's cases, the oracle the TDL tests read: each valid
-//! case parses to its tree and prints canonically, and each invalid case is
-//! refused where it goes wrong.
-
 use sungma_lang::{
     name::{MAX_RELATION_BYTES, RelationName},
     non_empty::NonEmpty,
     rewrite::Rewrite::{self, Computed, Exclusion, FactTo, Intersection, This, Union},
 };
 
-/// Relations every grammar case may name, each declared as `this`.
 pub const DECLARED: [&str; 12] = [
     "a", "b", "c", "d", "p", "_a", "a1", "_", "thisone", "this_", "_this", "THIS1",
 ];
@@ -42,8 +37,6 @@ pub fn exclusion<N>(base: Rewrite<N>, excluded: Rewrite<N>) -> Rewrite<N> {
     Exclusion(Box::new(base), Box::new(excluded))
 }
 
-/// Expressions the grammar accepts, each with the tree it parses to and the
-/// text the printer writes for that tree.
 pub fn valid() -> Vec<(&'static str, Rewrite<RelationName>, &'static str)> {
     let (a, b, c, d) = (name("a"), name("b"), name("c"), name("d"));
     vec![
@@ -175,9 +168,6 @@ pub const END: &str = "an operator or the end";
 const CLOSE: &str = "')'";
 const RELATION: &str = "a relation name";
 
-/// Expressions the grammar refuses, each with the column, counting
-/// characters from 1, where it goes wrong, what is found there, and what was
-/// expected.
 pub fn invalid() -> Vec<(&'static str, usize, &'static str, &'static str)> {
     vec![
         ("   ", 4, "the end", TERM),
@@ -223,8 +213,6 @@ pub fn invalid() -> Vec<(&'static str, usize, &'static str, &'static str)> {
     ]
 }
 
-/// Expressions that name a reserved or overlong relation, each with the
-/// column of that name.
 pub fn reserved() -> Vec<(String, usize)> {
     let long = "n".repeat(MAX_RELATION_BYTES + 1);
     let fact_to_long = format!("a & (p, {long})");

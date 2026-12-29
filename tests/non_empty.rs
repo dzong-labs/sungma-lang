@@ -1,5 +1,3 @@
-//! A list that always holds at least one item.
-
 use sungma_lang::{non_empty::NonEmpty, nonempty};
 
 #[test]

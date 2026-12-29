@@ -1,36 +1,3 @@
-//! A namespace: the declared relations of one kind of resource, their
-//! rewrites, and their constraints.
-//!
-//! A namespace checks itself whole when it is built, so every [`Namespace`] is
-//! valid and a stored one always evaluates. [`Namespace::new`] refuses, with
-//! every problem it finds:
-//!
-//! - a relation declared twice;
-//! - a rewrite tree deeper than the depth limit, [`DEFAULT_REWRITE_DEPTH`]
-//!   unless [`Namespace::with_depth`] gives another;
-//! - a computed subjectset or factset naming a relation the namespace doesn't
-//!   declare;
-//! - a relation that reads `this` without constraints, or one with
-//!   constraints that doesn't read `this`;
-//! - a constraint declared twice on one relation;
-//! - a cycle of computed subjectsets, such as `viewer: editor` with
-//!   `editor: viewer`, or `viewer: this ! viewer`. Relations that reach
-//!   each other, a strongly connected component, are one problem however
-//!   many cycles they form.
-//!
-//! A computed cycle comes back to its relation without reading a fact, so it
-//! can never establish a membership. A cycle through a fact-to-subjectset
-//! reads a fact at each step, as with folders inside folders, and is left
-//! to evaluation.
-//!
-//! A namespace doesn't know its own name or the other namespaces, so the
-//! checks that reach past it, a constraint `namespace#relation` and the
-//! relation a fact-to-subjectset follows, are made by
-//! [`Namespace::references`], against whatever namespaces the caller knows,
-//! or by [`Namespace::own_references`] for those back to itself.
-//!
-//! Every name a [`NamespaceError`] carries is [`quote`]d.
-
 use std::{
     cell::LazyCell,
     collections::{HashMap, HashSet, VecDeque, hash_map::Entry},
@@ -43,25 +10,18 @@ use thiserror::Error;
 
 use crate::{name::quote, problems::Problems, rewrite::Rewrite};
 
-/// How deeply rewrite operators may nest unless a caller says otherwise. A
-/// leaf is one level.
 pub const DEFAULT_REWRITE_DEPTH: usize = 100;
 
-/// The identity constraint as it's written. A name can't start with `@`, so
-/// it can never be a namespace.
 pub const IDENTITY: &str = "@identity";
 
 #[derive(Debug, Error, PartialEq, Eq)]
 pub enum NamespaceError {
-    /// A rewrite tree deeper than the limit it carries.
     #[error("a rewrite tree deeper than {0} levels is refused")]
     TooDeep(usize),
     #[error("relation '{0}' is declared more than once")]
     DuplicateRelation(String),
     #[error("relation '{relation}' references '{target}', which the namespace doesn't declare")]
     DanglingReference { relation: String, target: String },
-    /// A path from a relation back to itself, naming every relation on
-    /// the way.
     #[error("rewrite cycle: {}", .path.join(" -> "))]
     RewriteCycle { path: Vec<String> },
     #[error("relation '{0}' reads 'this' and declares no constraints")]
@@ -73,8 +33,6 @@ pub enum NamespaceError {
         relation: String,
         constraint: String,
     },
-    /// A constraint `namespace#relation` whose namespace doesn't declare
-    /// the relation.
     #[error(
         "relation '{relation}' has constraint '{constraint}', whose namespace doesn't declare its relation"
     )]
@@ -82,8 +40,6 @@ pub enum NamespaceError {
         relation: String,
         constraint: String,
     },
-    /// A fact-to-subjectset whose factset's constraints name a namespace
-    /// that doesn't declare the relation it follows.
     #[error(
         "relation '{relation}' follows '{followed}', which namespace '{namespace}' doesn't declare"
     )]
@@ -96,8 +52,6 @@ pub enum NamespaceError {
     TooManyProblems(usize),
 }
 
-/// A problem with a namespace, at the position of the relation it was found
-/// at, counting from 0 in declaration order.
 #[derive(Debug, Error, PartialEq, Eq)]
 #[error("{error}")]
 pub struct Problem {
@@ -105,20 +59,14 @@ pub struct Problem {
     pub error: NamespaceError,
 }
 
-/// A kind of subject a relation's facts may bind. Generic over how
-/// namespaces and relations are named, as [`Namespace`] is.
 #[derive(Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
 pub enum Constraint<N, R> {
-    /// `@identity`: an identity.
     Identity,
-    /// `namespace`: a resource member of the namespace, `namespace:id`.
     Resource(N),
-    /// `namespace#relation`: a subjectset of the namespace's relation.
     Subjectset(N, R),
 }
 
 impl<N, R> Constraint<N, R> {
-    /// The namespace the constraint names, `None` for an identity.
     pub fn namespace(&self) -> Option<&N> {
         match self {
             Constraint::Identity => None,
@@ -128,8 +76,6 @@ impl<N, R> Constraint<N, R> {
         }
     }
 
-    /// The constraint with its names passed through `namespace` and
-    /// `relation`, stopping at the first error.
     pub fn try_map<M, S, E>(
         &self,
         namespace: &mut impl FnMut(&N) -> Result<M, E>,
@@ -145,8 +91,6 @@ impl<N, R> Constraint<N, R> {
     }
 }
 
-/// As a document writes it: `@identity`, `namespace` or
-/// `namespace#relation`.
 impl<N: Display, R: Display> Display for Constraint<N, R> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
@@ -157,11 +101,8 @@ impl<N: Display, R: Display> Display for Constraint<N, R> {
     }
 }
 
-/// One relation as it's declared: its name, its rewrite, and its
-/// constraints, empty for a computed relation.
 pub type Declared<R, N> = (R, Rewrite<R>, Vec<Constraint<N, R>>);
 
-/// A relation as a namespace holds it.
 #[derive(Debug)]
 struct Relation<R, N> {
     name: R,
@@ -169,14 +110,8 @@ struct Relation<R, N> {
     constraints: Vec<Constraint<N, R>>,
 }
 
-/// A valid namespace. Generic over how relations and namespaces are named.
-///
-/// A namespace may declare no relations. Its resources are then only ever
-/// subjects, `namespace:id`, of facts in other namespaces, as a `user` type
-/// is in other ReBAC models.
 #[derive(Debug)]
 pub struct Namespace<R, N> {
-    /// In declaration order.
     relations: Vec<Relation<R, N>>,
     index: HashMap<R, usize>,
 }
@@ -186,25 +121,14 @@ where
     R: Eq + Hash + Clone + Display,
     N: Eq + Hash + Clone + Display,
 {
-    /// The relations, or every problem with them, in declaration order.
-    ///
-    /// Linear in the namespace's size, its relations, the nodes of their
-    /// rewrites and their constraints, with hashing taken as constant: each
-    /// relation is indexed once and each rewrite walked once, the cycle
-    /// search visits each relation and each computed edge once, and a
-    /// cycle's shortest path is searched only within its own component.
-    /// Sorting the problems found adds `p log p` for `p` problems.
     pub fn new(relations: Vec<Declared<R, N>>) -> Result<Self, Problems<Problem>> {
         Self::with_depth(relations, DEFAULT_REWRITE_DEPTH)
     }
 
-    /// Like [`Namespace::new`], with rewrites nesting at most `depth`
-    /// levels.
     pub fn with_depth(
         relations: Vec<Declared<R, N>>,
         depth: usize,
     ) -> Result<Self, Problems<Problem>> {
-        // Each relation at its first declaration; a later one is a problem.
         let mut index = HashMap::new();
         for (at, (relation, ..)) in relations.iter().enumerate() {
             index.entry(relation.clone()).or_insert(at);
@@ -224,7 +148,6 @@ where
         Ok(Self { relations, index })
     }
 
-    /// Refuses a relation named twice.
     fn indexed(relations: Vec<Relation<R, N>>) -> Result<Self, NamespaceError> {
         let mut index = HashMap::new();
         for (at, relation) in relations.iter().enumerate() {
@@ -236,7 +159,6 @@ where
         Ok(Self { relations, index })
     }
 
-    /// `None` when the namespace doesn't declare the relation.
     #[expect(
         clippy::indexing_slicing,
         reason = "index holds each relation's position in relations"
@@ -247,8 +169,6 @@ where
             .map(|&at| &self.relations[at].rewrite)
     }
 
-    /// The relation's constraints, in declaration order: empty when it's
-    /// computed or the namespace doesn't declare it.
     #[expect(
         clippy::indexing_slicing,
         reason = "index holds each relation's position in relations"
@@ -259,15 +179,12 @@ where
             .map_or(&[], |&at| &self.relations[at].constraints)
     }
 
-    /// Every declared relation and its rewrite, in declaration order.
     pub fn relations(&self) -> impl Iterator<Item = (&R, &Rewrite<R>)> {
         self.relations
             .iter()
             .map(|relation| (&relation.name, &*relation.rewrite))
     }
 
-    /// Every relation the namespace names, declared, referenced from a
-    /// rewrite or named by a constraint, each once, in the order first met.
     pub fn names(&self) -> Vec<&R> {
         let mut seen = HashSet::new();
         let mut names = Vec::new();
@@ -288,8 +205,6 @@ where
         names
     }
 
-    /// Every namespace the constraints name, each once, in the order first
-    /// met.
     pub fn namespaces(&self) -> Vec<&N> {
         let mut seen = HashSet::new();
         self.relations
@@ -300,24 +215,19 @@ where
             .collect()
     }
 
-    /// Every namespace whose relations [`references`](Self::references)
-    /// asks about, each once, in the order first met: the namespace of each
-    /// constraint `namespace#relation`, and each namespace a
-    /// fact-to-subjectset's factset takes. A namespace named only by a
-    /// plain resource constraint, which nothing judges, isn't one.
-    pub fn judged(&self) -> Vec<&N> {
+    pub fn namespaces_of_referenced_relations(&self) -> Vec<&N> {
         let mut seen = HashSet::new();
         let mut factsets = HashSet::new();
-        let mut judged = Vec::new();
-        let mut judge = |namespace| {
+        let mut referenced = Vec::new();
+        let mut add = |namespace| {
             if seen.insert(namespace) {
-                judged.push(namespace);
+                referenced.push(namespace);
             }
         };
         for relation in &self.relations {
             for constraint in &relation.constraints {
                 if let Constraint::Subjectset(namespace, _) = constraint {
-                    judge(namespace);
+                    add(namespace);
                 }
             }
             for (factset, _) in relation.rewrite.fact_tos() {
@@ -327,22 +237,12 @@ where
                 let constraints = self.constraints(factset).iter();
                 constraints
                     .filter_map(Constraint::namespace)
-                    .for_each(&mut judge);
+                    .for_each(&mut add);
             }
         }
-        judged
+        referenced
     }
 
-    /// The same namespace with every relation renamed by `relation` and
-    /// every namespace by `namespace`, as when its names are interned.
-    /// Renaming doesn't change any rewrite's shape, so a one-to-one rename
-    /// keeps the namespace valid. A rename that gives two relations one
-    /// name is refused.
-    ///
-    /// Each rename is called once for each distinct name, and every
-    /// reference to a name gets the same result, so a rename that would
-    /// answer differently on a second call can't leave a reference
-    /// dangling.
     pub fn map<S, M>(
         &self,
         mut relation: impl FnMut(&R) -> S,
@@ -358,8 +258,6 @@ where
         )
     }
 
-    /// Like [`Namespace::map`], with renames that can fail, as interning
-    /// can. The first error stops the rename and is returned.
     pub fn try_map<S, M, E>(
         &self,
         relation: impl FnMut(&R) -> Result<S, E>,
@@ -370,8 +268,8 @@ where
         M: Eq + Hash + Clone + Display,
         E: From<NamespaceError>,
     {
-        let mut relation = once(relation);
-        let mut namespace = once(namespace);
+        let mut relation = once_per_name(relation);
+        let mut namespace = once_per_name(namespace);
         let relations = self
             .relations
             .iter()
@@ -395,44 +293,25 @@ where
         Ok(Namespace::indexed(relations)?)
     }
 
-    /// Every problem with the references that reach past this namespace,
-    /// whose name is `own`, in declaration order:
-    ///
-    /// - a constraint `namespace#relation` whose namespace doesn't declare
-    ///   the relation;
-    /// - a fact-to-subjectset whose factset's constraints name a namespace
-    ///   that doesn't declare the relation it follows, each such namespace
-    ///   and relation once for each relation.
-    ///
-    /// This namespace answers for references to itself. `declares` answers
-    /// for every other: whether namespace `N` declares relation `R`, or
-    /// `None` when the caller doesn't know that namespace and leaves the
-    /// reference to be checked elsewhere. The search stops at `most`
-    /// problems, since there can be one for each constraint times each
-    /// relation followed.
     pub fn references(
         &self,
         own: &N,
         declares: impl Fn(&N, &R) -> Option<bool>,
-        most: usize,
+        max_problems: usize,
     ) -> Vec<Problem> {
-        self.references_to(own, declares, |_| true, most)
+        self.references_to(own, declares, |_| true, max_problems)
     }
 
-    /// What [`references`](Self::references) reports when the caller knows
-    /// no other namespace, in time linear in the namespace's size.
     pub fn own_references(&self, own: &N) -> Vec<Problem> {
         self.references_to(own, |_, _| None, |namespace| namespace == own, usize::MAX)
     }
 
-    /// [`references`](Self::references), following fact-to-subjectsets only
-    /// into the namespaces `followed_into` keeps.
     fn references_to(
         &self,
         own: &N,
         declares: impl Fn(&N, &R) -> Option<bool>,
         followed_into: impl Fn(&N) -> bool,
-        most: usize,
+        max_problems: usize,
     ) -> Vec<Problem> {
         let undeclared = |namespace: &N, relation: &R| {
             let declared = if namespace == own {
@@ -442,9 +321,7 @@ where
             };
             declared == Some(false)
         };
-        // Each factset's namespaces, each once, so its constraints are read
-        // once however many fact-to-subjectsets name it.
-        let factsets: HashMap<&R, Vec<&N>> = self
+        let factset_namespaces: HashMap<&R, Vec<&N>> = self
             .relations
             .iter()
             .map(|declared| {
@@ -459,8 +336,7 @@ where
                 (&declared.name, namespaces)
             })
             .collect();
-        // The namespaces that lack what a `(factset, computed)` follows.
-        let mut lacking: HashMap<(&R, &R), Vec<&N>> = HashMap::new();
+        let mut namespaces_lacking: HashMap<(&R, &R), Vec<&N>> = HashMap::new();
         let mut problems = Vec::new();
         for (at, declared) in self.relations.iter().enumerate() {
             let name = LazyCell::new(|| quote(&declared.name.to_string()));
@@ -473,7 +349,7 @@ where
                         constraint: quote(&constraint.to_string()),
                     };
                     problems.push(Problem { at, error });
-                    if problems.len() >= most {
+                    if problems.len() >= max_problems {
                         return problems;
                     }
                 }
@@ -484,12 +360,18 @@ where
                 if !walked.insert((factset, computed)) {
                     continue;
                 }
-                let namespaces = lacking.entry((factset, computed)).or_insert_with(|| {
-                    let namespaces = factsets.get(factset).into_iter().flatten().copied();
-                    namespaces
-                        .filter(|namespace| undeclared(namespace, computed))
-                        .collect()
-                });
+                let namespaces = namespaces_lacking
+                    .entry((factset, computed))
+                    .or_insert_with(|| {
+                        let namespaces = factset_namespaces
+                            .get(factset)
+                            .into_iter()
+                            .flatten()
+                            .copied();
+                        namespaces
+                            .filter(|namespace| undeclared(namespace, computed))
+                            .collect()
+                    });
                 for &namespace in namespaces.iter() {
                     if reported.insert((namespace, computed)) {
                         let error = NamespaceError::UndeclaredFollowed {
@@ -498,7 +380,7 @@ where
                             followed: quote(&computed.to_string()),
                         };
                         problems.push(Problem { at, error });
-                        if problems.len() >= most {
+                        if problems.len() >= max_problems {
                             return problems;
                         }
                     }
@@ -509,9 +391,7 @@ where
     }
 }
 
-/// `rename`, asked once for each distinct name, every later call given
-/// the first answer.
-fn once<A: Eq + Hash + Clone, B: Clone, E>(
+fn once_per_name<A: Eq + Hash + Clone, B: Clone, E>(
     mut rename: impl FnMut(&A) -> Result<B, E>,
 ) -> impl FnMut(&A) -> Result<B, E> {
     let mut renamed = HashMap::new();
@@ -525,31 +405,25 @@ fn once<A: Eq + Hash + Clone, B: Clone, E>(
     }
 }
 
-/// Every problem in a whole namespace, as the [module](self) describes, in
-/// declaration order. A relation's dangling targets are each reported once,
-/// and a cycle at the relation of its component the check meets first.
-/// `declared` holds each relation at its first declaration, and rewrites
-/// nest at most `depth` levels.
 #[expect(
     clippy::indexing_slicing,
     reason = "every position is below relations.len(), and a cycle starts and ends at its root"
 )]
 fn problems<R: Eq + Hash + Display, N: Eq + Hash + Display>(
     relations: &[Declared<R, N>],
-    declared: &HashMap<R, usize>,
+    first_declarations: &HashMap<R, usize>,
     depth: usize,
 ) -> Vec<Problem> {
     let mut problems = Vec::new();
     let mut problem = |at, error| problems.push(Problem { at, error });
     for (at, (relation, ..)) in relations.iter().enumerate() {
-        if declared.get(relation) != Some(&at) {
+        if first_declarations.get(relation) != Some(&at) {
             let name = quote(&relation.to_string());
             problem(at, NamespaceError::DuplicateRelation(name));
         }
     }
     let mut edges = vec![Vec::new(); relations.len()];
     for (at, (relation, rewrite, constraints)) in relations.iter().enumerate() {
-        // Quoted once, however many problems name it.
         let name = LazyCell::new(|| quote(&relation.to_string()));
         for constraint in repeated(constraints) {
             let error = NamespaceError::DuplicateConstraint {
@@ -558,9 +432,7 @@ fn problems<R: Eq + Hash + Display, N: Eq + Hash + Display>(
             };
             problem(at, error);
         }
-        if let Err(error) = check_tree(rewrite, 1, depth) {
-            // A tree past the depth limit isn't walked further, so one built
-            // in code, however deep, can't overflow the stack.
+        if let Err(error) = check_depth(rewrite, 1, depth) {
             problem(at, error);
             continue;
         }
@@ -581,7 +453,7 @@ fn problems<R: Eq + Hash + Display, N: Eq + Hash + Display>(
         }
         let mut dangling = HashSet::new();
         for target in computed.iter().chain(&factsets) {
-            if !declared.contains_key(target) && dangling.insert(*target) {
+            if !first_declarations.contains_key(target) && dangling.insert(*target) {
                 problem(
                     at,
                     NamespaceError::DanglingReference {
@@ -591,14 +463,14 @@ fn problems<R: Eq + Hash + Display, N: Eq + Hash + Display>(
                 );
             }
         }
-        if declared.get(relation) == Some(&at) {
+        if first_declarations.get(relation) == Some(&at) {
             edges[at] = computed
                 .iter()
-                .filter_map(|target| declared.get(target).copied())
+                .filter_map(|target| first_declarations.get(target).copied())
                 .collect();
         }
     }
-    let mut components = Components::new(&edges);
+    let mut components = StronglyConnectedComponents::new(&edges);
     for at in 0..relations.len() {
         components.visit(at);
     }
@@ -613,7 +485,6 @@ fn problems<R: Eq + Hash + Display, N: Eq + Hash + Display>(
     problems
 }
 
-/// Each constraint declared more than once, once.
 fn repeated<N: Eq + Hash, R: Eq + Hash>(
     constraints: &[Constraint<N, R>],
 ) -> impl Iterator<Item = &Constraint<N, R>> {
@@ -624,9 +495,7 @@ fn repeated<N: Eq + Hash, R: Eq + Hash>(
         .filter(move |constraint| !seen.insert(*constraint) && twice.insert(*constraint))
 }
 
-/// Refuses nesting past `depth`.
-/// `level` is the depth of `rewrite`, the root being 1.
-fn check_tree<R>(rewrite: &Rewrite<R>, level: usize, depth: usize) -> Result<(), NamespaceError> {
+fn check_depth<R>(rewrite: &Rewrite<R>, level: usize, depth: usize) -> Result<(), NamespaceError> {
     if level > depth {
         return Err(NamespaceError::TooDeep(depth));
     }
@@ -634,21 +503,17 @@ fn check_tree<R>(rewrite: &Rewrite<R>, level: usize, depth: usize) -> Result<(),
         Rewrite::This | Rewrite::Computed(_) | Rewrite::FactTo { .. } => Ok(()),
         Rewrite::Union(operands) | Rewrite::Intersection(operands) => operands
             .iter()
-            .try_for_each(|operand| check_tree(operand, level + 1, depth)),
+            .try_for_each(|operand| check_depth(operand, level + 1, depth)),
         Rewrite::Exclusion(base, excluded) => {
-            check_tree(base, level + 1, depth)?;
-            check_tree(excluded, level + 1, depth)
+            check_depth(base, level + 1, depth)?;
+            check_depth(excluded, level + 1, depth)
         }
     }
 }
 
-/// Tarjan's strongly connected components over computed edges, collecting
-/// a cycle through each component that has one.
-struct Components<'e> {
+struct StronglyConnectedComponents<'e> {
     edges: &'e [Vec<usize>],
-    /// The order each relation was met in, `None` before it is.
     met: Vec<Option<usize>>,
-    /// The earliest relation met that each reaches and is still open.
     low: Vec<usize>,
     open: Vec<usize>,
     on_open: Vec<bool>,
@@ -660,7 +525,7 @@ struct Components<'e> {
     clippy::indexing_slicing,
     reason = "every position is below edges.len(), the length of each table"
 )]
-impl<'e> Components<'e> {
+impl<'e> StronglyConnectedComponents<'e> {
     fn new(edges: &'e [Vec<usize>]) -> Self {
         Self {
             edges,
@@ -673,15 +538,11 @@ impl<'e> Components<'e> {
         }
     }
 
-    /// Depth-first from `start`, with its own stack rather than recursion,
-    /// so a long chain of relations built in code can't overflow the stack.
-    /// Each step consumes an edge, so the walk always ends.
     fn visit(&mut self, start: usize) {
         if self.met[start].is_some() {
             return;
         }
         let edges = self.edges;
-        // Each relation being visited, and the edges it has left to follow.
         let mut path = Vec::new();
         let mut entering = Some(start);
         loop {
@@ -715,7 +576,6 @@ impl<'e> Components<'e> {
         }
     }
 
-    /// Pops the component `root` met first, keeping a cycle through it.
     fn close_component(&mut self, root: usize) {
         let mut members = HashSet::new();
         while let Some(member) = self.open.pop() {
@@ -725,21 +585,17 @@ impl<'e> Components<'e> {
                 break;
             }
         }
-        if let Some(cycle) = cycle_through(self.edges, root, &members) {
+        if let Some(cycle) = shortest_cycle_through(self.edges, root, &members) {
             self.cycles.push(cycle);
         }
     }
 }
 
-/// The shortest path from `root` back to itself, searching only the
-/// `members` of its component, so the search costs no more than the
-/// component. `None` when there's none: a lone relation that doesn't name
-/// itself.
 #[expect(
     clippy::indexing_slicing,
     reason = "every position is below edges.len()"
 )]
-fn cycle_through(
+fn shortest_cycle_through(
     edges: &[Vec<usize>],
     root: usize,
     members: &HashSet<usize>,
@@ -778,7 +634,6 @@ mod tests {
 
     type TestResult<T = ()> = Result<T, Box<dyn std::error::Error + Send + Sync>>;
 
-    /// Relation `relation`, reading `this` and taking identities.
     fn stored(relation: i32) -> Declared<i32, &'static str> {
         (relation, This, vec![Constraint::Identity])
     }

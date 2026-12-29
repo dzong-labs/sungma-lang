@@ -1,5 +1,3 @@
-//! Namespace and relation names, and quotes.
-
 use proptest::prelude::*;
 use sungma_lang::name::{
     MAX_NAMESPACE_BYTES, MAX_QUOTE_BYTES, MAX_RELATION_BYTES, NameError, NamespaceName,
@@ -8,7 +6,6 @@ use sungma_lang::name::{
 
 type TestResult<T = ()> = Result<T, Box<dyn std::error::Error + Send + Sync>>;
 
-/// Namespace and relation names of the grammar, within the length limit.
 const NAMESPACE: &str = "[a-zA-Z_][a-zA-Z0-9_]{0,20}(\\.[a-zA-Z_][a-zA-Z0-9_]{0,20}){0,1}";
 const RELATION: &str = "[a-zA-Z_][a-zA-Z0-9_]{0,40}";
 
@@ -99,7 +96,6 @@ fn this_is_reserved_as_a_namespace_segment_in_any_casing() {
     assert_eq!(NamespaceName::new_unchecked("this").as_ref(), "this");
 }
 
-/// Whether a namespace name has `this` as a segment, in any casing.
 fn reserved_segment(namespace: &str) -> bool {
     namespace
         .split('.')
@@ -125,7 +121,6 @@ fn a_name_error_quotes_a_bounded_and_escaped_cut_of_the_text() -> TestResult {
 }
 
 proptest! {
-    /// A name of the grammar parses, and prints as written.
     #[test]
     fn a_name_of_the_grammar_prints_as_written(namespace in NAMESPACE, relation in RELATION) {
         prop_assume!(!reserved_segment(&namespace));
@@ -145,7 +140,6 @@ fn a_quote_counts_its_escapes_toward_its_bound() -> TestResult {
     let NameError::Invalid(quoted) = hidden.parse::<NamespaceName>().err().ok_or("parsed")? else {
         return Err("expected an invalid name".into());
     };
-    // Each escape is 8 bytes, so 7 fit beside the 3-byte cut mark.
     assert_eq!(quoted, format!("{}...", "\\u{200b}".repeat(7)));
     for code in [0x1bca0, 0x1d173] {
         let c = char::from_u32(code).ok_or("not a char")?;
