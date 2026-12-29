@@ -2023,9 +2023,9 @@ fn the_deepest_setting_fits_a_small_stack() -> TestResult {
             vec![(relation("r"), union, vec![Constraint::Identity])],
             RewriteDepth::MAX,
         )?;
-        let renamed: Named = namespace.map(Clone::clone, Clone::clone)?;
+        let mapped: Named = namespace.map(Clone::clone, Clone::clone)?;
         assert_eq!(
-            renamed.rewrite(&relation("r")),
+            mapped.rewrite(&relation("r")),
             namespace.rewrite(&relation("r"))
         );
         assert_eq!(namespace.names(), [&relation("r")]);

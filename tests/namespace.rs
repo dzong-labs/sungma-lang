@@ -765,8 +765,8 @@ fn a_namespace_names_each_relation_once_in_the_order_met() -> TestResult {
 }
 
 #[test]
-fn renaming_two_namespaces_alike_is_refused() -> TestResult {
-    let refused = NamespaceError::NamespacesRenamedAlike("c".to_owned());
+fn mapping_two_namespaces_alike_is_refused() -> TestResult {
+    let refused = NamespaceError::NamespacesMappedAlike("c".to_owned());
     let pairs = [
         [Constraint::Resource("a"), Constraint::Resource("b")],
         [
@@ -777,19 +777,16 @@ fn renaming_two_namespaces_alike_is_refused() -> TestResult {
     ];
     for constraints in pairs {
         let namespace = Namespace::new(vec![("owner", This, constraints.to_vec())])?;
-        let renamed = namespace.map(|relation| *relation, |_| "c");
-        assert_eq!(renamed.err().as_ref(), Some(&refused), "{constraints:?}");
+        let mapped = namespace.map(|relation| *relation, |_| "c");
+        assert_eq!(mapped.err().as_ref(), Some(&refused), "{constraints:?}");
     }
     let apart = Namespace::new(vec![
         ("owner", This, vec![Constraint::Resource("a")]),
         ("viewer", This, vec![Constraint::Resource("b")]),
     ])?;
-    let renamed = apart.map(|relation| *relation, |_| "c");
-    assert_eq!(renamed.err().as_ref(), Some(&refused));
-    assert_eq!(
-        refused.to_string(),
-        "a rename gives two namespaces the name 'c'"
-    );
+    let mapped = apart.map(|relation| *relation, |_| "c");
+    assert_eq!(mapped.err().as_ref(), Some(&refused));
+    assert_eq!(refused.to_string(), "two namespaces are mapped to 'c'");
     let kept = Namespace::new(vec![(
         "owner",
         This,
@@ -804,7 +801,7 @@ fn renaming_two_namespaces_alike_is_refused() -> TestResult {
 }
 
 #[test]
-fn renaming_two_relations_named_only_elsewhere_alike_is_refused() -> TestResult {
+fn mapping_two_relations_named_only_elsewhere_alike_is_refused() -> TestResult {
     let namespace = Namespace::new(vec![(
         "owner",
         This,
@@ -813,16 +810,13 @@ fn renaming_two_relations_named_only_elsewhere_alike_is_refused() -> TestResult 
             Constraint::Subjectset("a", "y"),
         ],
     )])?;
-    let renamed = namespace.map(
+    let mapped = namespace.map(
         |relation| if *relation == "owner" { "owner" } else { "z" },
         |namespace| *namespace,
     );
-    let refused = NamespaceError::RelationsRenamedAlike("z".to_owned());
-    assert_eq!(renamed.err().as_ref(), Some(&refused));
-    assert_eq!(
-        refused.to_string(),
-        "a rename gives two relations the name 'z'"
-    );
+    let refused = NamespaceError::RelationsMappedAlike("z".to_owned());
+    assert_eq!(mapped.err().as_ref(), Some(&refused));
+    assert_eq!(refused.to_string(), "two relations are mapped to 'z'");
     Ok(())
 }
 

@@ -69,10 +69,10 @@ pub enum NamespaceError {
         namespace: String,
         followed: String,
     },
-    #[error("a rename gives two relations the name '{0}'")]
-    RelationsRenamedAlike(String),
-    #[error("a rename gives two namespaces the name '{0}'")]
-    NamespacesRenamedAlike(String),
+    #[error("two relations are mapped to '{0}'")]
+    RelationsMappedAlike(String),
+    #[error("two namespaces are mapped to '{0}'")]
+    NamespacesMappedAlike(String),
     #[error("more than {0} problems, the rest not listed")]
     TooManyProblems(usize),
 }
@@ -282,8 +282,8 @@ where
         M: Eq + Hash + Clone + Display,
         E: From<NamespaceError>,
     {
-        let mut relation = one_to_one(relation, NamespaceError::RelationsRenamedAlike);
-        let mut namespace = one_to_one(namespace, NamespaceError::NamespacesRenamedAlike);
+        let mut relation = one_to_one(relation, NamespaceError::RelationsMappedAlike);
+        let mut namespace = one_to_one(namespace, NamespaceError::NamespacesMappedAlike);
         let relations = self
             .relations
             .iter()
@@ -427,26 +427,26 @@ fn push_within(
 }
 
 fn one_to_one<A, B, E>(
-    mut rename: impl FnMut(&A) -> Result<B, E>,
-    renamed_alike: fn(String) -> NamespaceError,
+    mut map: impl FnMut(&A) -> Result<B, E>,
+    mapped_alike: fn(String) -> NamespaceError,
 ) -> impl FnMut(&A) -> Result<B, E>
 where
     A: Eq + Hash + Clone,
     B: Eq + Hash + Clone + Display,
     E: From<NamespaceError>,
 {
-    let mut renamed = HashMap::new();
+    let mut known = HashMap::new();
     let mut taken = HashSet::new();
     move |name: &A| {
-        if let Some(answer) = renamed.get(name) {
-            return Ok(B::clone(answer));
+        if let Some(mapped) = known.get(name) {
+            return Ok(B::clone(mapped));
         }
-        let answer = rename(name)?;
-        if !taken.insert(answer.clone()) {
-            return Err(renamed_alike(quote(&answer.to_string())).into());
+        let mapped = map(name)?;
+        if !taken.insert(mapped.clone()) {
+            return Err(mapped_alike(quote(&mapped.to_string())).into());
         }
-        renamed.insert(name.clone(), answer.clone());
-        Ok(answer)
+        known.insert(name.clone(), mapped.clone());
+        Ok(mapped)
     }
 }
 
@@ -684,28 +684,28 @@ mod tests {
     }
 
     #[test]
-    fn renaming_keeps_order_rewrites_and_constraints() -> TestResult {
+    fn mapping_keeps_order_rewrites_and_constraints() -> TestResult {
         let namespace = Namespace::new(vec![
             (2, This, vec![Constraint::Subjectset("group", 1)]),
             (0, Computed(2), vec![]),
             stored(1),
         ])?;
-        let renamed = namespace.map(|relation| relation + 10, |namespace| namespace.len())?;
-        let order: Vec<_> = renamed.relations().map(|(relation, _)| *relation).collect();
+        let mapped = namespace.map(|relation| relation + 10, |namespace| namespace.len())?;
+        let order: Vec<_> = mapped.relations().map(|(relation, _)| *relation).collect();
         assert_eq!(order, [12, 10, 11]);
         assert_eq!(
-            renamed.rewrite(&10).map(|rewrite| &**rewrite),
+            mapped.rewrite(&10).map(|rewrite| &**rewrite),
             Some(&Computed(12))
         );
-        assert!(renamed.rewrite(&0).is_none());
-        assert_eq!(renamed.constraints(&12), [Constraint::Subjectset(5, 11)]);
-        assert_eq!(renamed.constraints(&10), []);
-        assert_eq!(renamed.constraints(&0), []);
+        assert!(mapped.rewrite(&0).is_none());
+        assert_eq!(mapped.constraints(&12), [Constraint::Subjectset(5, 11)]);
+        assert_eq!(mapped.constraints(&10), []);
+        assert_eq!(mapped.constraints(&0), []);
         Ok(())
     }
 
     #[test]
-    fn a_rename_is_asked_once_per_name() -> TestResult {
+    fn each_name_is_mapped_once() -> TestResult {
         let namespace = Namespace::new(vec![
             (
                 0,
@@ -715,7 +715,7 @@ mod tests {
             (1, Computed(0), vec![]),
         ])?;
         let (mut relations, mut namespaces) = (0, 0);
-        let renamed = namespace.map(
+        let mapped = namespace.map(
             |_| {
                 relations += 1;
                 relations
@@ -727,11 +727,11 @@ mod tests {
         )?;
         assert_eq!((relations, namespaces), (2, 1));
         assert_eq!(
-            renamed.rewrite(&2).map(|rewrite| &**rewrite),
+            mapped.rewrite(&2).map(|rewrite| &**rewrite),
             Some(&Computed(1))
         );
         assert_eq!(
-            renamed.constraints(&1),
+            mapped.constraints(&1),
             [Constraint::Resource(1), Constraint::Subjectset(1, 1)]
         );
         Ok(())
@@ -745,26 +745,26 @@ mod tests {
     }
 
     #[test]
-    fn renaming_two_relations_alike_is_refused() -> TestResult {
+    fn mapping_two_relations_alike_is_refused() -> TestResult {
         let namespace = Namespace::new(vec![stored(0), stored(1)])?;
         assert_eq!(
             namespace
                 .map(|_| 0, |namespace| *namespace)
                 .err()
-                .ok_or("renamed")?,
-            NamespaceError::RelationsRenamedAlike("0".to_owned())
+                .ok_or("mapped")?,
+            NamespaceError::RelationsMappedAlike("0".to_owned())
         );
         Ok(())
     }
 
     #[test]
-    fn a_failed_rename_stops_at_its_error() -> TestResult {
+    fn a_failed_mapping_stops_at_its_error() -> TestResult {
         let namespace = Namespace::new(vec![(0, This, vec![Constraint::Resource("a")])])?;
-        let renamed = namespace.try_map(
+        let mapped = namespace.try_map(
             |relation| Ok(*relation),
             |_| Err::<i32, _>(NamespaceError::TooDeep(1)),
         );
-        assert_eq!(renamed.err().ok_or("renamed")?, NamespaceError::TooDeep(1));
+        assert_eq!(mapped.err().ok_or("mapped")?, NamespaceError::TooDeep(1));
         Ok(())
     }
 }
