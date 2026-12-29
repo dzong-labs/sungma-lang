@@ -33,7 +33,7 @@ constraints    = constraint, { ',', constraint } ;
 ```
 
 - Whitespace, line breaks included, only separates tokens. A rewrite may start on the next line and wrap.
-- Whitespace is a space, a tab, a CR or an LF, and a line ends in LF or CRLF. Any other whitespace, such as a form feed or a non-breaking space, is refused.
+- Whitespace is a space, a tab or a line ending, and a line ends in LF or CRLF. A CR without an LF after it is refused. Any other whitespace, such as a form feed or a non-breaking space, is refused.
 - Names and constraints have no spaces inside them, so `a # b`, `a .b`, `.. b` and `@ identity` are refused.
 - The headers `namespace:` and `theory:` are written in lowercase.
 - A rewrite runs until the next relation (a name followed by `<` or `:`), the next `namespace:` or `theory:`, or the end.
@@ -272,7 +272,7 @@ The parser takes untrusted input in a security system, so its tests cover hostil
 2. An empty document, or one of only comments, is refused. A namespace without relations parses.
 3. `this` is implicit when no rewrite is provided, and a relation with no constraints is computed.
 4. A rewrite on its relation's line, on the next line, or wrapped parses the same.
-5. Lines may end in CRLF. A comment at the end of any line changes nothing. A `#` outside a constraint is refused.
+5. Lines may end in CRLF, and a CR without an LF after it is refused. A comment at the end of any line changes nothing. A `#` outside a constraint is refused.
 6. A quote, an escape, a number, a NUL, a byte-order mark, or any other character outside the grammar is refused.
 7. A rewrite left open, or a missing namespace name, doesn't swallow the next relation or `namespace:`. `Namespace:` and `Theory:` aren't headers.
 8. A document with one bad namespace declares none.

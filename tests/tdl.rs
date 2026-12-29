@@ -511,7 +511,6 @@ fn a_comment_holds_every_other_character() -> TestResult {
 fn a_carriage_return_in_a_comment_only_ends_its_line() -> TestResult {
     one("// a\tb\r\nnamespace: t //\r\n  a<@identity> // c\r\n")?;
     for (text, line, column) in [
-        ("namespace: t // a\rb\n", 1, 18),
         ("namespace: t // a\r", 1, 18),
         ("namespace: t\n//\r\r\n", 2, 3),
     ] {
@@ -523,6 +522,59 @@ fn a_carriage_return_in_a_comment_only_ends_its_line() -> TestResult {
             "{text:?}"
         );
     }
+    Ok(())
+}
+
+#[test]
+fn a_carriage_return_without_a_line_feed_is_refused() -> TestResult {
+    for (text, line, column, message) in [
+        (
+            "namespace: t\n  ed\ritor<@identity>\n",
+            2,
+            3,
+            "'ed\\u{000d}itor' is not a valid name",
+        ),
+        (
+            "namespace: t\n  a<@identity,\r group#member>\n",
+            2,
+            15,
+            "'\\u{000d}' is not a valid name",
+        ),
+        (
+            "\rnamespace: t\n  a<@identity>\n",
+            1,
+            1,
+            "expected 'namespace:', 'theory:' or the end, found '\\u{000d}'",
+        ),
+        (
+            "namespace: t\n  a<@identity>\r",
+            2,
+            15,
+            "expected ':', a relation, 'namespace:', 'theory:' or the end, found '\\u{000d}'",
+        ),
+        (
+            "namespace: t\n  a<@identity>\r\r\n",
+            2,
+            15,
+            "expected ':', a relation, 'namespace:', 'theory:' or the end, found '\\u{000d}'",
+        ),
+    ] {
+        let error = only(text)?;
+        assert_eq!(error.place, place(line, column), "{text:?}: {error}");
+        assert_eq!(error.kind.to_string(), message, "{text:?}");
+    }
+    Ok(())
+}
+
+#[test]
+fn a_carriage_return_cant_write_a_comment_over_a_rule() -> TestResult {
+    let error = only(
+        "namespace: t\n  editor<@identity>\n  everyone<@identity>\n  viewer: editor | everyone\r// viewer: editor\n",
+    )?;
+    assert_eq!(
+        error.to_string(),
+        "line 4, column 28: namespace 't', relation 'viewer': expected an operator or the end, found '\\u{000d}'"
+    );
     Ok(())
 }
 

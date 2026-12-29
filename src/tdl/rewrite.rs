@@ -137,6 +137,10 @@ fn refused_in_comment(c: char) -> bool {
         )
 }
 
+fn ends_line(c: char, next: Option<&(usize, char)>) -> bool {
+    matches!((c, next), ('\r', Some((_, '\n'))))
+}
+
 pub(crate) fn lex(text: &str, cap: usize) -> (Vec<Lexeme<'_>>, Vec<(Place, char)>) {
     let mut lexemes = Vec::new();
     let mut refused = Vec::new();
@@ -150,12 +154,13 @@ pub(crate) fn lex(text: &str, cap: usize) -> (Vec<Lexeme<'_>>, Vec<(Place, char)
                 (line, column) = (line + 1, 0);
                 continue;
             }
-            ' ' | '\t' | '\r' => continue,
+            ' ' | '\t' => continue,
+            c if ends_line(c, chars.peek()) => continue,
             '/' if matches!(chars.peek(), Some((_, '/'))) => {
                 while let Some((_, c)) = chars.next_if(|&(_, c)| c != '\n') {
                     column += 1;
-                    let ends_line = c == '\r' && matches!(chars.peek(), Some((_, '\n')));
-                    if refused_in_comment(c) && !ends_line && refused.len() <= cap {
+                    if refused_in_comment(c) && !ends_line(c, chars.peek()) && refused.len() <= cap
+                    {
                         refused.push((Place { line, column }, c));
                     }
                 }

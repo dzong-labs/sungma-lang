@@ -105,7 +105,7 @@ PE6. **The theory's name.** Under `theory: drive`, `<folder>` is `drive.folder` 
 
 PE7. **One bad namespace.** A good namespace, and one whose rewrite names a relation it doesn't declare. The document is refused, and the good one isn't given. Tests PG3.
 
-PE8. **A comment.** A comment runs to the line feed. In `editor // the usual ! banned`, the exclusion is part of the comment, and the rewrite is `editor`. A comment can't hold a control character other than a tab or the CR of the CRLF that ends it, a line or paragraph separator, or a character that sets text direction. So a CR or U+2028 before the `!` can't make an editor show the exclusion as a line of its own, and U+202E can't reorder it. The document is refused. Tests PG2.
+PE8. **A comment.** A comment runs to the line feed. In `editor // the usual ! banned`, the exclusion is part of the comment, and the rewrite is `editor`. A comment can't hold a control character other than a tab or the CR of the CRLF that ends it, a line or paragraph separator, or a character that sets text direction. So a CR or U+2028 before the `!` can't make an editor show the exclusion as a line of its own, and U+202E can't reorder it. The document is refused. Outside comments, a CR without an LF after it is refused too, so one before a `//` can't make a terminal write the comment over the rule. Tests PG2.
 
 PE9. **Deep nesting.** A rewrite as deep as the limit is accepted, and one a level deeper is refused. So is one inside 200,000 parentheses, on a call stack of 2 MiB. Tests PG1, PG7.
 
@@ -120,7 +120,7 @@ PE12. **A name that would forge a log.** A malformed name that holds a line feed
 - That a namespace or relation a constraint names in another namespace exists. Whoever resolves references checks that, since the parser reads one namespace at a time.
 - That a computed subjectset is declared in the namespaces a factset's facts lead to. A rewrite names only relations, so nothing says which namespaces those are until Check reads the facts. Where it isn't declared, its closure is empty. In `editor ! (parent, baned)`, with `banned` misspelled, nobody is excluded.
 - That a rewrite is what its author meant. Warnings help with that, and refuse nothing.
-- That a document looks to a person the way the parser reads it. A comment can hold letters that look like others, right-to-left letters, which an editor may show in another order than they're written, and invisible characters such as a zero-width joiner. Outside comments, a CR without an LF after it is whitespace, and a terminal may show what follows it over what came before. See [#61](https://github.com/dzong-labs/sungma-lang/issues/61).
+- That a document looks to a person the way the parser reads it. A comment can hold letters that look like others, right-to-left letters, which an editor may show in another order than they're written, and invisible characters such as a zero-width joiner.
 - That a namespace may be written by whoever sent it, one whose first segment is `sungma` included. Write decides that.
 - That comments, line breaks and the author's order survive a round trip.
 - That the tree of a namespace built in code is safe to copy or compare at any depth. The parser never gives one deeper than the limit.
