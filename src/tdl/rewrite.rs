@@ -11,6 +11,8 @@ use crate::{
 pub enum ErrorKind {
     #[error("a document doesn't start with a byte-order mark")]
     ByteOrderMark,
+    #[error("a comment doesn't hold '{0}'")]
+    CommentCharacter(String),
     #[error("a document declares no namespace")]
     NoNamespace,
     #[error("a document here declares one namespace, not {0}")]
@@ -123,8 +125,21 @@ impl Lexeme<'_> {
     }
 }
 
-pub(crate) fn lex(text: &str) -> Vec<Lexeme<'_>> {
+fn refused_in_comment(c: char) -> bool {
+    (c.is_control() && c != '\t')
+        || matches!(
+            c,
+            '\u{061c}'
+                | '\u{200e}'
+                | '\u{200f}'
+                | '\u{2028}'..='\u{202e}'
+                | '\u{2066}'..='\u{2069}'
+        )
+}
+
+pub(crate) fn lex(text: &str, cap: usize) -> (Vec<Lexeme<'_>>, Vec<(Place, char)>) {
     let mut lexemes = Vec::new();
+    let mut refused = Vec::new();
     let mut chars = text.char_indices().peekable();
     let (mut line, mut column) = (1, 0);
     while let Some((start, c)) = chars.next() {
@@ -137,8 +152,12 @@ pub(crate) fn lex(text: &str) -> Vec<Lexeme<'_>> {
             }
             ' ' | '\t' | '\r' => continue,
             '/' if matches!(chars.peek(), Some((_, '/'))) => {
-                while chars.next_if(|&(_, c)| c != '\n').is_some() {
+                while let Some((_, c)) = chars.next_if(|&(_, c)| c != '\n') {
                     column += 1;
+                    let ends_line = c == '\r' && matches!(chars.peek(), Some((_, '\n')));
+                    if refused_in_comment(c) && !ends_line && refused.len() <= cap {
+                        refused.push((Place { line, column }, c));
+                    }
                 }
                 continue;
             }
@@ -194,7 +213,7 @@ pub(crate) fn lex(text: &str) -> Vec<Lexeme<'_>> {
         start: text.len(),
         end: text.len(),
     });
-    lexemes
+    (lexemes, refused)
 }
 
 const TERM: &str = "'this', a relation name or '('";

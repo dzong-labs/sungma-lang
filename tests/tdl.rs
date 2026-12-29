@@ -448,7 +448,7 @@ fn comments_change_nothing() -> TestResult {
         )
         .replace(
             "  banned<@identity>\n",
-            "  banned<@identity> // é \u{202e} //\n",
+            "  banned<@identity> // é \u{200d} //\n",
         )
         .replace(
             "editor<..group#member, @identity>: this | owner",
@@ -458,6 +458,91 @@ fn comments_change_nothing() -> TestResult {
     assert!(commented.starts_with("theory: drive // the drive\n"));
     let commented = parsed(&format!("// top\n{commented}// last"))?;
     assert!(same(&plain, &commented));
+    Ok(())
+}
+
+const AFTER_COMMENTED: &str = "namespace: t\n  a<@identity> // é";
+
+#[test]
+fn a_comment_refuses_controls_separators_and_text_direction() -> TestResult {
+    let controls = ('\0'..='\u{9f}').filter(|&c| c.is_control() && !matches!(c, '\t' | '\n'));
+    let others = [
+        '\u{061c}', '\u{200e}', '\u{200f}', '\u{2028}', '\u{2029}', '\u{202a}', '\u{202b}',
+        '\u{202c}', '\u{202d}', '\u{202e}', '\u{2066}', '\u{2067}', '\u{2068}', '\u{2069}',
+    ];
+    for c in controls.chain(others) {
+        let text = format!("{AFTER_COMMENTED}{c}x\n");
+        let error = only(&text)?;
+        assert_eq!(error.place, place(2, 20), "{text:?}");
+        assert_eq!(
+            error.to_string(),
+            format!(
+                "line 2, column 20: a comment doesn't hold '\\u{{{:04x}}}'",
+                u32::from(c)
+            ),
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn a_comment_holds_every_other_character() -> TestResult {
+    let neighbours = [
+        '\t', ' ', '~', '\u{a0}', '\u{061b}', '\u{061d}', '\u{200b}', '\u{200c}', '\u{200d}',
+        '\u{2010}', '\u{2027}', '\u{202f}', '\u{2065}', '\u{206a}', '\u{feff}',
+    ];
+    for c in neighbours {
+        one(&format!("{AFTER_COMMENTED}{c}x\n"))?;
+        one(&format!("{AFTER_COMMENTED}{c}"))?;
+    }
+    for words in [
+        "Größe prüfen",
+        "Кто может читать",
+        "སུ་ཀློག་ཆོག",
+        "من يمكنه القراءة",
+        "\u{1f469}\u{200d}\u{1f4bb}",
+    ] {
+        one(&format!("// {words}\nnamespace: t // {words}\n"))?;
+    }
+    Ok(())
+}
+
+#[test]
+fn a_carriage_return_in_a_comment_only_ends_its_line() -> TestResult {
+    one("// a\tb\r\nnamespace: t //\r\n  a<@identity> // c\r\n")?;
+    for (text, line, column) in [
+        ("namespace: t // a\rb\n", 1, 18),
+        ("namespace: t // a\r", 1, 18),
+        ("namespace: t\n//\r\r\n", 2, 3),
+    ] {
+        let error = only(text)?;
+        assert_eq!(error.place, place(line, column), "{text:?}");
+        assert_eq!(
+            error.kind.to_string(),
+            "a comment doesn't hold '\\u{000d}'",
+            "{text:?}"
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn a_comment_cant_show_as_another_rule() -> TestResult {
+    for (comment, column) in [
+        ("// the usual\r ! banned", 30),
+        ("// the usual\u{2028} ! banned", 30),
+        ("// \u{202e}dennab ! ", 21),
+    ] {
+        let text = format!(
+            "namespace: t\n  editor<@identity>\n  banned<@identity>\n  viewer: editor {comment}\n"
+        );
+        let error = only(&text)?;
+        assert_eq!(error.place, place(4, column), "{text:?}: {error}");
+        assert!(
+            matches!(error.kind, ErrorKind::CommentCharacter(_)),
+            "{text:?}: {error}"
+        );
+    }
     Ok(())
 }
 
@@ -1761,6 +1846,42 @@ fn errors_past_the_cap_keep_the_earliest_in_document_order() -> TestResult {
 }
 
 #[test]
+fn a_comment_full_of_refused_characters_stops_at_the_cap() -> TestResult {
+    let text = format!("//{}", "\u{1}".repeat(LARGE));
+    let errors = refused(&text)?;
+    assert_eq!(errors.len(), DEFAULT_MAX_ERRORS + 1);
+    for (at, error) in errors.iter().take(DEFAULT_MAX_ERRORS).enumerate() {
+        assert_eq!(error.place, place(1, 3 + at), "{error}");
+    }
+    let last = errors.last().ok_or("no error")?;
+    assert!(too_many(last, DEFAULT_MAX_ERRORS), "{last}");
+    Ok(())
+}
+
+#[test]
+fn errors_in_comments_are_in_document_order_with_the_others() -> TestResult {
+    let text = "namespace: t // \u{1}\n  r: é // \u{1}\u{1}\n  s: é\n";
+    let places = [
+        place(1, 17),
+        place(2, 6),
+        place(2, 11),
+        place(2, 12),
+        place(3, 6),
+    ];
+    for cap in 1..=places.len() {
+        let errors = capped(text, cap)?;
+        let found: Vec<_> = errors.iter().map(|error| error.place).collect();
+        let mut expected = places[..].to_vec();
+        expected.truncate(cap);
+        if cap < places.len() {
+            expected.push(None);
+        }
+        assert_eq!(found, expected, "{cap}");
+    }
+    Ok(())
+}
+
+#[test]
 fn errors_name_their_place_and_namespace() -> TestResult {
     let error = only("namespace: t\n  // é\n  r: é")?;
     assert_eq!(
@@ -2738,7 +2859,7 @@ proptest! {
 
     #[test]
     fn any_near_tdl_text_is_parsed_or_refused(
-        text in r"(theory|namespace|this|@identity|\.\.|[:<>.,()|&!/ \n#rt0-9])*",
+        text in r"(theory|namespace|this|@identity|\.\.|//|[:<>.,()|&!/ \t\r\n#rt0-9\u{2028}\u{202e}])*",
     ) {
         if let Ok(tdl::Parsed { namespaces: documents, .. }) = tdl::parse(&text) {
             let printed = print(&documents);
