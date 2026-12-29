@@ -180,7 +180,7 @@ pub fn parse_with(text: &str, settings: Settings) -> Result<Parsed, Refusal> {
     if text.starts_with('\u{feff}') {
         return Err(Problems(vec![unplaced(ErrorKind::ByteOrderMark)]));
     }
-    let lexemes = lex(text);
+    let (lexemes, refused) = lex(text, settings.errors.saturating_add(1));
     let mut reader = Reader {
         text,
         cursor: Cursor::new(&lexemes, 0, lexemes.len()),
@@ -193,6 +193,7 @@ pub fn parse_with(text: &str, settings: Settings) -> Result<Parsed, Refusal> {
         unmarked_namespaces: Vec::new(),
     };
     let namespaces = reader.document();
+    reader.refuse_in_comments(refused);
     match reader.finish() {
         None => Ok(Parsed {
             warnings: reader.warnings(&namespaces),
@@ -695,6 +696,17 @@ impl<'a> Reader<'_, 'a> {
         let mut warnings = std::mem::take(&mut self.warnings);
         warnings.sort_by_key(|warning| warning.place);
         warnings
+    }
+
+    fn refuse_in_comments(&mut self, refused: Vec<(Place, char)>) {
+        self.errors.extend(refused.into_iter().map(|(place, c)| {
+            let kind = ErrorKind::CommentCharacter(quote(c.encode_utf8(&mut [0; 4])));
+            TdlError {
+                place: Some(place),
+                ..unplaced(kind)
+            }
+        }));
+        self.errors.sort_by_key(|error| error.place);
     }
 
     fn finish(&mut self) -> Option<Vec<TdlError>> {

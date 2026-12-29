@@ -39,7 +39,7 @@ constraints    = constraint, { ',', constraint } ;
 - A rewrite runs until the next relation (a name followed by `<` or `:`), the next `namespace:` or `theory:`, or the end.
 - `//` starts a comment to the end of the line. Comments aren't kept.
 - There are no quotes, escapes, numbers or booleans, so every token is a name, a keyword or punctuation.
-- A document is UTF-8 without a byte-order mark. Outside comments, a character the grammar doesn't use is refused.
+- A document is UTF-8 without a byte-order mark. Outside comments, a character the grammar doesn't use is refused. A comment may be in any language, but a control character other than a tab or the line's own ending, a line or paragraph separator, or a character that sets text direction is refused.
 - A document declares at least one namespace.
 
 ## Names
@@ -276,6 +276,7 @@ The parser takes untrusted input in a security system, so its tests cover hostil
 6. A quote, an escape, a number, a NUL, a byte-order mark, or any other character outside the grammar is refused.
 7. A rewrite left open, or a missing namespace name, doesn't swallow the next relation or `namespace:`. `Namespace:` and `Theory:` aren't headers.
 8. A document with one bad namespace declares none.
+9. A character a comment may not hold is refused where it stands, up to the error limit. A comment in any language is accepted.
 
 #### Theory name
 
@@ -316,7 +317,7 @@ The parser takes untrusted input in a security system, so its tests cover hostil
 #### Errors
 
 1. Errors come in document order and stop at the cap.
-2. Lines and columns are right after multibyte characters and wrapped rewrites, and each error names its namespace.
+2. Lines and columns are right after multibyte characters and wrapped rewrites, and each error names its namespace, except one for a character in a comment.
 3. Quotes are bounded and escaped.
 4. A bad constraint reports one error, without reading a later constraint as a relation.
 

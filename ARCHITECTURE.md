@@ -58,6 +58,7 @@ Rewrites and namespaces are generic over how relations and namespaces are named,
 
 - Parsing is linear in the length of a document: one pass lexes it, one parses it, and each namespace gets the linear checks.
 - A character no token starts with joins the name it's written against, so a malformed name is refused whole.
+- The lexer skips comments, and notes each character a comment may not hold, up to one more than the cap. Those errors join the others only after reading. Reading stops once there are more errors than the cap, so added sooner, they could hide an earlier error. They name no namespace.
 - A rewrite is parsed from its own relation's lexemes only, so the next relation reads as the end.
 - The depth limit is held while the tree is built, and parentheses are counted apart from levels, since they add no level to the tree. No rewrite, however long, builds a deeper tree or recurses deeper than the limit.
 - A constraint list is closed when a `>` comes before the next `<`, header or end. A closed list holds no relation, so a name followed by `:` in it is a bad constraint. In a list left open, such a name starts the next relation. A `<` inside a list leaves it open, so `o<group<member>>` reads `group` as a relation. Each list's look ahead stops at the next `<`, so it stays linear.
