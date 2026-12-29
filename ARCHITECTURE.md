@@ -33,11 +33,11 @@ Rewrites and namespaces are generic over how relations and namespaces are named,
 - The depth check stops at the limit and the cycle search keeps its own stack, so neither overflows the call stack on a deeper tree or a long chain. Cloning, comparing, mapping or listing the names of a tree recurses to its full depth. Dropping one keeps a stack of its own, so a tree built in code and refused for its depth can't overflow the call stack.
 - A depth limit is a `RewriteDepth`, which is at most 100, so no namespace holds a deeper tree. In a debug build, parsing or mapping a namespace at the limit fits a 2 MiB thread stack.
 - Mapping a namespace swaps its names for ids, or ids for names. Each distinct name is asked for once, so every reference gets the same answer and none is left dangling. Each rewrite keeps its shape. A mapping is refused if it maps two relations to one, or two namespaces to one. That could declare a relation or a constraint twice, or merge two namespaces. This covers relations named only in a constraint or a fact-to-subjectset.
-- `references` answers for a namespace's references to itself. It asks the caller whether another namespace declares a relation, and leaves a namespace the caller doesn't know to be checked elsewhere.
-- `references` stops at the number of problems the caller sets, since there can be one for each constraint times each relation followed. The number is at least one. A list cut short holds that many problems and then `TooManyProblems`, at the relation of the first one left out.
-- `own_references` is `references` when the caller knows no other namespace, and is linear.
+- `references` answers for a namespace's references to itself. It asks the caller whether another namespace declares a relation a subjectset constraint names, and leaves a namespace the caller doesn't know to be checked elsewhere.
+- A factset whose constraints name the namespace itself needs the computed subjectset declared there. A computed subjectset is never looked for in another namespace.
+- `references` stops at the number of problems the caller sets, which keeps a refusal short. There can be one for each constraint and each computed subjectset written. The number is at least one. A list cut short holds that many problems and then `TooManyProblems`, at the relation of the first one left out.
+- `own_references` is `references` when the caller knows no other namespace.
 - The parser runs `own_references` whether or not the other checks pass, so one failed check can't hide another. A factset declared twice is read from its first declaration, and each of these problems is reported once for a relation name.
-- `namespaces_of_referenced_relations` lists the namespaces whose relations `references` checks. A plain resource constraint adds its namespace only when a fact-to-subjectset follows the relation that has it.
 
 ## Ids
 

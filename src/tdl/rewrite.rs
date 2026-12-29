@@ -40,8 +40,9 @@ impl ErrorKind {
     pub(crate) fn names_namespace(&self, namespace: &str) -> bool {
         match self {
             ErrorKind::DuplicateNamespace(name)
-            | ErrorKind::Namespace(NamespaceError::UndeclaredFollowed {
-                namespace: name, ..
+            | ErrorKind::Namespace(NamespaceError::UndeclaredComputedSubjectset {
+                namespace: name,
+                ..
             }) => name == namespace,
             ErrorKind::Name(error) => quoted_by(error) == namespace,
             _ => false,
@@ -58,7 +59,9 @@ impl ErrorKind {
                 | NamespaceError::DanglingReference { relation: name, .. }
                 | NamespaceError::DuplicateConstraint { relation: name, .. }
                 | NamespaceError::UndeclaredConstraint { relation: name, .. }
-                | NamespaceError::UndeclaredFollowed { relation: name, .. } => name == relation,
+                | NamespaceError::UndeclaredComputedSubjectset { relation: name, .. } => {
+                    name == relation
+                }
                 NamespaceError::RewriteCycle { path } => {
                     path.first().is_some_and(|name| name == relation)
                 }

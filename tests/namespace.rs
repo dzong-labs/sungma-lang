@@ -98,7 +98,7 @@ fn a_factset_must_be_declared() -> TestResult {
 }
 
 #[test]
-fn a_relation_followed_in_another_namespace_is_left_to_the_write() {
+fn a_computed_subjectset_in_another_namespace_is_left_to_the_write() {
     let text = "namespace: file\n  parent<folder, @identity>\n  viewer: (parent, anything)\n";
     assert!(load(text).is_ok());
 }
@@ -416,7 +416,7 @@ fn a_constraint_naming_another_namespace_is_left_to_the_write() {
 }
 
 #[test]
-fn a_followed_relation_its_own_namespace_lacks_is_refused() -> TestResult {
+fn a_computed_subjectset_its_own_namespace_lacks_is_refused() -> TestResult {
     let text = "namespace: folder
   parent<folder, @identity, folder#parent>
   viewer: (parent, viewer) | (parent, missing) | (parent, missing)
@@ -424,15 +424,15 @@ fn a_followed_relation_its_own_namespace_lacks_is_refused() -> TestResult {
     let error = refused(text)?;
     assert_eq!(
         error,
-        NamespaceError::UndeclaredFollowed {
+        NamespaceError::UndeclaredComputedSubjectset {
             relation: "viewer".to_owned(),
             namespace: "folder".to_owned(),
-            followed: "missing".to_owned(),
+            computed: "missing".to_owned(),
         }
     );
     assert_eq!(
         error.to_string(),
-        "relation 'viewer' follows 'missing', which namespace 'folder' doesn't declare"
+        "relation 'viewer': a factset allows namespace 'folder', which doesn't declare computed subjectset 'missing'"
     );
     Ok(())
 }
@@ -496,7 +496,6 @@ fn references_ask_the_caller_about_other_namespaces() -> TestResult {
         errors,
         [
             "relation 'member' has constraint 'group#member', whose namespace doesn't declare its relation",
-            "relation 'viewer' follows 'member', which namespace 'folder' doesn't declare",
         ]
     );
     let first = namespace.references(&"file", none, NonZeroUsize::MIN);
@@ -512,7 +511,7 @@ fn references_ask_the_caller_about_other_namespaces() -> TestResult {
 
 #[test]
 fn own_references_are_those_left_when_no_other_namespace_is_known() -> TestResult {
-    let followed = |factset, computed| Rewrite::FactTo { factset, computed };
+    let fact_to = |factset, computed| Rewrite::FactTo { factset, computed };
     let namespace = Namespace::new(vec![
         (
             "parent",
@@ -528,15 +527,15 @@ fn own_references_are_those_left_when_no_other_namespace_is_known() -> TestResul
         (
             "viewer",
             Rewrite::Union(nonempty![
-                followed("parent", "missing"),
-                followed("other", "missing"),
-                followed("parent", "lost"),
-                followed("parent", "missing"),
-                followed("parent", "viewer"),
+                fact_to("parent", "missing"),
+                fact_to("other", "missing"),
+                fact_to("parent", "lost"),
+                fact_to("parent", "missing"),
+                fact_to("parent", "viewer"),
             ]),
             vec![],
         ),
-        ("editor", followed("parent", "missing"), vec![]),
+        ("editor", fact_to("parent", "missing"), vec![]),
     ])?;
     let problems = namespace.own_references(&"file");
     assert_eq!(
@@ -551,9 +550,9 @@ fn own_references_are_those_left_when_no_other_namespace_is_known() -> TestResul
         found,
         [
             "relation 'parent' has constraint 'file#gone', whose namespace doesn't declare its relation",
-            "relation 'viewer' follows 'missing', which namespace 'file' doesn't declare",
-            "relation 'viewer' follows 'lost', which namespace 'file' doesn't declare",
-            "relation 'editor' follows 'missing', which namespace 'file' doesn't declare",
+            "relation 'viewer': a factset allows namespace 'file', which doesn't declare computed subjectset 'missing'",
+            "relation 'viewer': a factset allows namespace 'file', which doesn't declare computed subjectset 'lost'",
+            "relation 'editor': a factset allows namespace 'file', which doesn't declare computed subjectset 'missing'",
         ]
     );
     Ok(())
@@ -585,17 +584,17 @@ fn a_problem_quotes_the_names_it_carries() -> TestResult {
 
 #[test]
 fn a_rewrite_reads_this_and_lists_its_fact_tos_in_tree_order() {
-    let followed = |factset| Rewrite::FactTo {
+    let fact_to = |factset| Rewrite::FactTo {
         factset,
         computed: "c",
     };
     let rewrite = Rewrite::Union(nonempty![
-        Rewrite::Exclusion(Box::new(followed("a")), Box::new(followed("b"))),
-        Rewrite::Intersection(nonempty![followed("d"), This]),
-        followed("e"),
+        Rewrite::Exclusion(Box::new(fact_to("a")), Box::new(fact_to("b"))),
+        Rewrite::Intersection(nonempty![fact_to("d"), This]),
+        fact_to("e"),
     ]);
     assert!(rewrite.reads_this());
-    assert!(!followed("a").reads_this());
+    assert!(!fact_to("a").reads_this());
     let factsets: Vec<_> = rewrite.fact_tos().map(|(factset, _)| *factset).collect();
     assert_eq!(factsets, ["a", "b", "d", "e"]);
 }
@@ -616,44 +615,6 @@ fn a_namespace_lists_the_namespaces_its_constraints_name_once() -> TestResult {
     ])?;
     assert_eq!(namespace.namespaces(), [&"folder", &"group"]);
     assert_eq!(namespace.names(), [&"a", &"member", &"b", &"owner"]);
-    Ok(())
-}
-
-#[test]
-fn a_namespace_lists_the_namespaces_its_references_judge_once() -> TestResult {
-    let namespace = Namespace::new(vec![
-        (
-            "parent",
-            This,
-            vec![Constraint::Resource("folder"), Constraint::Identity],
-        ),
-        ("owner", This, vec![Constraint::Resource("drive")]),
-        (
-            "member",
-            This,
-            vec![Constraint::Subjectset("group", "member")],
-        ),
-        (
-            "viewer",
-            Rewrite::Union(nonempty![
-                Rewrite::FactTo {
-                    factset: "parent",
-                    computed: "viewer",
-                },
-                Rewrite::FactTo {
-                    factset: "member",
-                    computed: "viewer",
-                },
-            ]),
-            vec![],
-        ),
-    ])?;
-    assert_eq!(
-        namespace.namespaces_of_referenced_relations(),
-        [&"group", &"folder"]
-    );
-    let plain = Namespace::new(vec![("owner", This, vec![Constraint::Resource("drive")])])?;
-    assert!(plain.namespaces_of_referenced_relations().is_empty());
     Ok(())
 }
 
@@ -824,7 +785,11 @@ fn mapping_two_relations_named_only_elsewhere_alike_is_refused() -> TestResult {
 fn a_limit_of_problems_says_when_the_list_is_cut_short() -> TestResult {
     let undeclared = |name| Constraint::Subjectset("group", name);
     let namespace = Namespace::new(vec![
-        ("member", This, vec![undeclared("a")]),
+        (
+            "member",
+            This,
+            vec![undeclared("a"), Constraint::Resource("file")],
+        ),
         ("admin", This, vec![undeclared("b")]),
         (
             "viewer",

@@ -2,7 +2,7 @@ mod print;
 mod rewrite;
 
 use std::{
-    collections::{HashMap, HashSet},
+    collections::HashSet,
     fmt::{self, Display},
 };
 
@@ -75,47 +75,20 @@ impl Display for Reference {
 
 pub fn references(own: &NamespaceName, relations: &Named) -> Vec<Reference> {
     let mut seen = HashSet::new();
-    let mut found = Vec::new();
-    let mut refer = |namespace: &NamespaceName, relation: Option<&RelationName>| {
-        if namespace == own {
-            return;
-        }
-        let reference = Reference {
+    relations
+        .relations()
+        .flat_map(|(relation, _)| relations.constraints(relation))
+        .filter_map(|constraint| match constraint {
+            Constraint::Identity => None,
+            Constraint::Resource(namespace) => Some((namespace, None)),
+            Constraint::Subjectset(namespace, set) => Some((namespace, Some(set))),
+        })
+        .filter(|&(namespace, relation)| namespace != own && seen.insert((namespace, relation)))
+        .map(|(namespace, relation)| Reference {
             namespace: namespace.clone(),
             relation: relation.cloned(),
-        };
-        if seen.insert(reference.clone()) {
-            found.push(reference);
-        }
-    };
-    let mut factset_namespaces = HashMap::new();
-    let mut walked = HashSet::new();
-    for (relation, rewrite) in relations.relations() {
-        for constraint in relations.constraints(relation) {
-            match constraint {
-                Constraint::Identity => {}
-                Constraint::Resource(namespace) => refer(namespace, None),
-                Constraint::Subjectset(namespace, set) => refer(namespace, Some(set)),
-            }
-        }
-        for (factset, computed) in rewrite.fact_tos() {
-            if !walked.insert((factset, computed)) {
-                continue;
-            }
-            let namespaces: &Vec<_> = factset_namespaces.entry(factset).or_insert_with(|| {
-                let mut seen = HashSet::new();
-                let constraints = relations.constraints(factset).iter();
-                constraints
-                    .filter_map(Constraint::namespace)
-                    .filter(|namespace| seen.insert(*namespace))
-                    .collect()
-            });
-            for &namespace in namespaces {
-                refer(namespace, Some(computed));
-            }
-        }
-    }
-    found
+        })
+        .collect()
 }
 
 #[derive(Debug, Error)]

@@ -62,12 +62,12 @@ pub enum NamespaceError {
         constraint: String,
     },
     #[error(
-        "relation '{relation}' follows '{followed}', which namespace '{namespace}' doesn't declare"
+        "relation '{relation}': a factset allows namespace '{namespace}', which doesn't declare computed subjectset '{computed}'"
     )]
-    UndeclaredFollowed {
+    UndeclaredComputedSubjectset {
         relation: String,
         namespace: String,
-        followed: String,
+        computed: String,
     },
     #[error("two relations are mapped to '{0}'")]
     RelationsMappedAlike(String),
@@ -247,34 +247,6 @@ where
             .collect()
     }
 
-    pub fn namespaces_of_referenced_relations(&self) -> Vec<&N> {
-        let mut seen = HashSet::new();
-        let mut factsets = HashSet::new();
-        let mut referenced = Vec::new();
-        let mut add = |namespace| {
-            if seen.insert(namespace) {
-                referenced.push(namespace);
-            }
-        };
-        for relation in &self.relations {
-            for constraint in &relation.constraints {
-                if let Constraint::Subjectset(namespace, _) = constraint {
-                    add(namespace);
-                }
-            }
-            for (factset, _) in relation.rewrite.fact_tos() {
-                if !factsets.insert(factset) {
-                    continue;
-                }
-                let constraints = self.constraints(factset).iter();
-                constraints
-                    .filter_map(Constraint::namespace)
-                    .for_each(&mut add);
-            }
-        }
-        referenced
-    }
-
     pub fn map<S, M>(
         &self,
         mut relation: impl FnMut(&R) -> S,
@@ -334,50 +306,22 @@ where
         declares: impl Fn(&N, &R) -> Option<bool>,
         max_problems: NonZeroUsize,
     ) -> Vec<Problem> {
-        self.references_to(own, declares, |_| true, max_problems)
-    }
-
-    pub fn own_references(&self, own: &N) -> Vec<Problem> {
-        self.references_to(
-            own,
-            |_, _| None,
-            |namespace| namespace == own,
-            NonZeroUsize::MAX,
-        )
-    }
-
-    fn references_to(
-        &self,
-        own: &N,
-        declares: impl Fn(&N, &R) -> Option<bool>,
-        followed_into: impl Fn(&N) -> bool,
-        max_problems: NonZeroUsize,
-    ) -> Vec<Problem> {
         let undeclared = |namespace: &N, relation: &R| {
-            let declared = if namespace == own {
-                Some(self.index.contains_key(relation))
+            if namespace == own {
+                !self.index.contains_key(relation)
             } else {
-                declares(namespace, relation)
-            };
-            declared == Some(false)
+                declares(namespace, relation) == Some(false)
+            }
         };
-        let factset_namespaces: HashMap<&R, Vec<&N>> = self
-            .relations
-            .iter()
-            .rev()
-            .map(|declared| {
-                let mut seen = HashSet::new();
-                let namespaces = declared
-                    .constraints
-                    .iter()
-                    .filter_map(Constraint::namespace)
-                    .filter(|namespace| followed_into(namespace))
-                    .filter(|namespace| seen.insert(*namespace))
-                    .collect();
-                (&declared.name, namespaces)
+        let own_factsets: HashSet<&R> = self
+            .index
+            .keys()
+            .filter(|factset| {
+                let mut constraints = self.constraints(factset).iter();
+                constraints.any(|constraint| constraint.namespace() == Some(own))
             })
             .collect();
-        let mut namespaces_lacking: HashMap<(&R, &R), Vec<&N>> = HashMap::new();
+        let own_name = LazyCell::new(|| quote(&own.to_string()));
         let mut problems = Vec::new();
         let mut refused = HashSet::new();
         let mut reported = HashSet::new();
@@ -398,38 +342,27 @@ where
                     }
                 }
             }
-            let mut walked = HashSet::new();
             for (factset, computed) in declared.rewrite.fact_tos() {
-                if !walked.insert((factset, computed)) {
-                    continue;
-                }
-                let namespaces = namespaces_lacking
-                    .entry((factset, computed))
-                    .or_insert_with(|| {
-                        let namespaces = factset_namespaces
-                            .get(factset)
-                            .into_iter()
-                            .flatten()
-                            .copied();
-                        namespaces
-                            .filter(|namespace| undeclared(namespace, computed))
-                            .collect()
-                    });
-                for &namespace in namespaces.iter() {
-                    if reported.insert((first, namespace, computed)) {
-                        let error = NamespaceError::UndeclaredFollowed {
-                            relation: name.clone(),
-                            namespace: quote(&namespace.to_string()),
-                            followed: quote(&computed.to_string()),
-                        };
-                        if push_within(&mut problems, max_problems, at, error).is_break() {
-                            return problems;
-                        }
+                if own_factsets.contains(factset)
+                    && !self.index.contains_key(computed)
+                    && reported.insert((first, computed))
+                {
+                    let error = NamespaceError::UndeclaredComputedSubjectset {
+                        relation: name.clone(),
+                        namespace: own_name.clone(),
+                        computed: quote(&computed.to_string()),
+                    };
+                    if push_within(&mut problems, max_problems, at, error).is_break() {
+                        return problems;
                     }
                 }
             }
         }
         problems
+    }
+
+    pub fn own_references(&self, own: &N) -> Vec<Problem> {
+        self.references(own, |_, _| None, NonZeroUsize::MAX)
     }
 }
 
