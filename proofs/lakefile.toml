@@ -1,0 +1,6 @@
+name = "sungma-lang-proofs"
+defaultTargets = ["SungmaLang"]
+
+[[lean_lib]]
+name = "SungmaLang"
+globs = ["SungmaLang", "SungmaLang.+"]
