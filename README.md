@@ -5,7 +5,22 @@
 -->
 [![OpenSSF Scorecard](https://api.scorecard.dev/projects/github.com/dzong-labs/sungma-lang/badge)](https://scorecard.dev/viewer/?uri=github.com/dzong-labs/sungma-lang)
 
-Sungma's namespace language: parser, printer and rewrite semantics
+Sungma-lang is TDL, Theory Definition Language, which declares [Sungma](https://github.com/dzong-labs/Sungma)'s namespaces: their relations, the rewrite that computes each one, and the kinds of subject its facts may bind. The crate parses a document, checks each namespace, and prints namespaces back. Compiling a rewrite to the bytecode that [sungma-check](https://github.com/dzong-labs/sungma-check) evaluates is its job too, and is on the roadmap. [The TDL specification](docs/specs/theory-documents.md) describes the language.
+
+```tdl
+theory: drive
+
+namespace: folder
+  owner<@identity>
+  parent<folder>
+  viewer: owner | (parent, viewer)
+
+namespace: file
+  owner<@identity>
+  parent<folder>
+  editor<@identity, ..group#member>: this | owner
+  viewer: editor | (parent, viewer)
+```
 
 [ROADMAP.md](ROADMAP.md) lists what's planned. To report a bug or propose a change, see [CONTRIBUTING.md](CONTRIBUTING.md); to report a vulnerability, see [SECURITY.md](SECURITY.md). Sungma-lang is licensed under [Apache-2.0](LICENSE).
 

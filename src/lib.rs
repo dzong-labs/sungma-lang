@@ -1,15 +1,9 @@
-//! Sungma's namespace language: parser, printer and rewrite semantics
+//! TDL, Theory Definition Language, which declares Sungma's namespaces: its
+//! parser and printer, and the namespaces and rewrites they read and write.
 
-/// The crate's version, as Cargo.toml sets it.
-#[must_use]
-pub fn version() -> &'static str {
-    env!("CARGO_PKG_VERSION")
-}
-
-#[cfg(test)]
-mod tests {
-    #[test]
-    fn version_is_the_package_version() {
-        assert_eq!(super::version(), env!("CARGO_PKG_VERSION"));
-    }
-}
+pub mod name;
+pub mod namespace;
+pub mod non_empty;
+pub mod problems;
+pub mod rewrite;
+pub mod tdl;

@@ -1,0 +1,21 @@
+[package]
+name = "sungma-lang-fuzz"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+libfuzzer-sys = "0.4"
+sungma-lang = { path = ".." }
+
+[workspace]
+
+[[bin]]
+name = "tdl"
+path = "fuzz_targets/tdl.rs"
+test = false
+doc = false
+bench = false

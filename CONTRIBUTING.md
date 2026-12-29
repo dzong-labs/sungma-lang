@@ -26,7 +26,8 @@ CI's `passed` check must succeed. It runs these, and the hooks run most of them 
 - Tests: `cargo test --workspace`, in the dev and release profiles.
 - Coverage: line coverage stays at or above 95%, measured with `cargo llvm-cov`.
 - Mutation testing: no mutant of a line the pull request changes survives `cargo mutants`.
-- Dependency audit: `cargo audit --deny warnings`.
+- Fuzzing: `scripts/fuzz.sh 30` finds no crash.
+- Dependency audit: `cargo audit --deny warnings`, and again with `--file fuzz/Cargo.lock` for the fuzz crate.
 - Dependency graph: `cargo deny --locked check bans licenses sources`, under the rules in `deny.toml`.
 - CodeQL, for Rust and for the workflows.
 - Sign-off: every commit is signed off by its author, as [License](#license) describes. The `DCO` check verifies it on every pull request; only Dependabot's own commits, on pull requests it opened, are exempt.
@@ -48,9 +49,9 @@ scripts/linux.sh mutants --workspace
 
 As in CI on a pull request, `mutants` tests only the lines changed since the branch left `origin/main`, committed or not. The build stays in the container and is discarded with it; named volumes keep the toolchain, the cargo registry and the installed tools.
 
-The weekly workflow checks that the release package is reproducible: `scripts/reproducible.sh` packages the crate twice, from two clones, with `scripts/package.sh`, the packaging the release workflow signs, and compares them bit for bit.
+The weekly workflow runs the property tests with many more cases, and checks that the release package is reproducible: `scripts/reproducible.sh` packages the crate twice, from two clones, with `scripts/package.sh`, the packaging the release workflow signs, and compares them bit for bit.
 
-`scripts/fuzz.sh` fuzzes every target under `fuzz/fuzz_targets`, on Linux, with a nightly toolchain and `cargo-fuzz`. There are no targets yet: `cargo fuzz init` adds the first, and with it comes a fuzz job in the Rust and Weekly workflows that runs the script.
+`scripts/fuzz.sh` fuzzes every target under `fuzz/fuzz_targets`, on Linux, with a nightly toolchain and `cargo-fuzz`. The Rust workflow runs it for 30 seconds a target, and the Weekly workflow for ten minutes.
 
 ```sh
 NIGHTLY=nightly-2026-10-01 scripts/fuzz.sh 60
