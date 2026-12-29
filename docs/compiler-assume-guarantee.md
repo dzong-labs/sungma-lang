@@ -85,7 +85,7 @@ A reader also has to give back the bytecode that was stored, for the relation it
 | CG6 | The encoder is a function. | |
 | CG7 | The encoder ends, takes a number of steps in line with the size, keeps a stack of its own no longer than the size, and writes at most three integers for each node. | CE8, for the call stack |
 
-The [proof](../proofs/README.md) is of a model of the compiler. That the code does what the model does is shown by tests: the code and the model agree on random trees, and on every edge case below.
+The [proof](../proofs/README.md) is of a model of the compiler. That the code does what the model does is shown by tests: the code and the model agree on random trees, and on the edge cases below. CE8 is compared at a smaller size, and tested in the code at its own. CE9 is tested in each on its own.
 
 ## Edge cases
 

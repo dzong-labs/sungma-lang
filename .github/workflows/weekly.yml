@@ -51,7 +51,23 @@ jobs:
         persist-credentials: false
     - uses: ./.github/actions/setup-rust
     - name: Property tests with many cases
-      run: cargo test --locked --release --test name --test tdl
+      run: cargo test --locked --release --test compiler --test name --test tdl
+
+  compare:
+    runs-on: ubuntu-latest
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      with:
+        persist-credentials: false
+    - uses: ./.github/actions/setup-rust
+    - uses: leanprover/lean-action@841eaf6e2f0625d0822542fb7d8c2ebde453927c # v1.8.0
+      with:
+        lake-package-directory: proofs
+        auto-config: false
+        build: false
+        use-github-cache: false
+    - name: Compare the Rust compiler with the Lean model
+      run: scripts/compare.sh "$(od -An -N4 -tu4 /dev/urandom | tr -d ' ')" 1000000
 
   reproducible:
     runs-on: ubuntu-latest

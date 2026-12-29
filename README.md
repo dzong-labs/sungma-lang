@@ -5,7 +5,7 @@
 -->
 [![OpenSSF Scorecard](https://api.scorecard.dev/projects/github.com/dzong-labs/sungma-lang/badge)](https://scorecard.dev/viewer/?uri=github.com/dzong-labs/sungma-lang)
 
-Sungma-lang is TDL, Theory Definition Language, which declares [Sungma](https://github.com/dzong-labs/Sungma)'s namespaces: their relations, the rewrite that computes each one, and the kinds of subject its facts may bind. The crate parses a document, checks each namespace, and prints namespaces back. Compiling a rewrite to the bytecode that [sungma-check](https://github.com/dzong-labs/sungma-check) evaluates is its job too, and is on the roadmap. [The TDL specification](docs/specs/theory-documents.md) describes the language, and [the compiler's guarantees](docs/compiler-assume-guarantee.md) say what its bytecode promises. [The proofs](proofs/README.md) show this of a model of the compiler.
+Sungma-lang is TDL, Theory Definition Language, which declares [Sungma](https://github.com/dzong-labs/Sungma)'s namespaces: their relations, the rewrite that computes each one, and the kinds of subject its facts may bind. The crate parses a document, checks each namespace, prints namespaces back, and compiles a rewrite to the bytecode that [sungma-check](https://github.com/dzong-labs/sungma-check) evaluates. [The TDL specification](docs/specs/theory-documents.md) describes the language, and [the compiler's guarantees](docs/compiler-assume-guarantee.md) say what its bytecode promises. [The proofs](proofs/README.md) show this of a model of the compiler, and tests compare the compiler with the model.
 
 ```tdl
 theory: drive
