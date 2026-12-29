@@ -220,7 +220,7 @@ A warning marks something legal that probably isn't what the author meant. It ne
 
 ## Limits
 
-- Rewrite depth: a parser setting, 100 by default.
+- Rewrite depth: a parser setting, 100 by default and at most 100.
 - Errors: a parser setting, 50 by default.
 - A full namespace name: 256 bytes.
 - A relation name: 64 bytes.
@@ -248,7 +248,7 @@ The printer only prints. It doesn't check what it's given, and it never refuses.
 - Parentheses print only where the grammar needs them: a union inside a union, a union or intersection inside an intersection or on the left of `!`, and any operator on the right of `!`.
 - A blank line follows each `theory:` line, and one comes before each `theory:` line after the start of the document. Namespaces follow one another with no blank line between them.
 - Lines end in `\n`.
-- The printer has no size limit, and prints a rewrite of any depth.
+- The printer has no size limit.
 
 Author, Sungma's UI, shows and edits namespaces in TDL.
 <!-- /final -->
@@ -324,7 +324,7 @@ The parser takes untrusted input in a security system, so its tests cover hostil
 
 1. The canonical form, `: this` left out, sorted constraints, and only needed parentheses.
 2. Undotted namespaces print first with no `theory:` line, then each theory once, sorted, with its namespaces under it and the prefix taken off.
-3. The printer prints whatever it's given without refusing: an empty set, a namespace given twice, a rewrite far past the depth limit, and a document past 2 MiB.
+3. The printer prints whatever it's given without refusing: an empty set, a namespace given twice, a rewrite past the depth a parser is set to, and a document past 2 MiB.
 
 #### Round trips
 

@@ -1,4 +1,4 @@
-use std::convert::Infallible;
+use std::{convert::Infallible, mem};
 
 use crate::non_empty::NonEmpty;
 
@@ -13,12 +13,12 @@ pub enum Rewrite<R> {
 }
 
 impl<R> Rewrite<R> {
-    pub fn map<S>(self, f: &mut impl FnMut(R) -> S) -> Rewrite<S> {
+    pub fn map<S>(&self, f: &mut impl FnMut(&R) -> S) -> Rewrite<S> {
         let Ok(rewrite) = self.try_map(&mut |relation| Ok::<_, Infallible>(f(relation)));
         rewrite
     }
 
-    pub fn try_map<S, E>(self, f: &mut impl FnMut(R) -> Result<S, E>) -> Result<Rewrite<S>, E> {
+    pub fn try_map<S, E>(&self, f: &mut impl FnMut(&R) -> Result<S, E>) -> Result<Rewrite<S>, E> {
         Ok(match self {
             Rewrite::This => Rewrite::This,
             Rewrite::Computed(relation) => Rewrite::Computed(f(relation)?),
@@ -26,9 +26,9 @@ impl<R> Rewrite<R> {
                 factset: f(factset)?,
                 computed: f(computed)?,
             },
-            Rewrite::Union(operands) => Rewrite::Union(operands.try_map(|r| r.try_map(f))?),
+            Rewrite::Union(operands) => Rewrite::Union(operands.try_map_ref(|r| r.try_map(f))?),
             Rewrite::Intersection(operands) => {
-                Rewrite::Intersection(operands.try_map(|r| r.try_map(f))?)
+                Rewrite::Intersection(operands.try_map_ref(|r| r.try_map(f))?)
             }
             Rewrite::Exclusion(base, excluded) => {
                 Rewrite::Exclusion(Box::new(base.try_map(f)?), Box::new(excluded.try_map(f)?))
@@ -81,6 +81,39 @@ impl<R> Rewrite<R> {
             Rewrite::Exclusion(base, excluded) => {
                 base.visit(f);
                 excluded.visit(f);
+            }
+        }
+    }
+}
+
+impl<R> Drop for Rewrite<R> {
+    fn drop(&mut self) {
+        let mut detached = Vec::new();
+        self.detach_branches(&mut detached);
+        while let Some(mut rewrite) = detached.pop() {
+            rewrite.detach_branches(&mut detached);
+        }
+    }
+}
+
+impl<R> Rewrite<R> {
+    fn detach_branches(&mut self, detached: &mut Vec<Self>) {
+        let mut detach = |child: &mut Self| {
+            if matches!(
+                child,
+                Rewrite::Union(_) | Rewrite::Intersection(_) | Rewrite::Exclusion(..)
+            ) {
+                detached.push(mem::replace(child, Rewrite::This));
+            }
+        };
+        match self {
+            Rewrite::This | Rewrite::Computed(_) | Rewrite::FactTo { .. } => {}
+            Rewrite::Union(operands) | Rewrite::Intersection(operands) => {
+                operands.items_mut().iter_mut().for_each(detach);
+            }
+            Rewrite::Exclusion(base, excluded) => {
+                detach(base);
+                detach(excluded);
             }
         }
     }
