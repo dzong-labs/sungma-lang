@@ -52,6 +52,8 @@ The bounds count steps and items. They are bounds on time and memory when a step
 
 `scripts/compare.sh [seed] [count]` compiles generated trees with the Rust compiler and with `compile` and `bytes`, and fails on any difference. `examples/lean-cases.rs` writes each tree as text of its own, not as bytecode, with the integers and bytes the Rust gives. `Compare.lean` reads it.
 
+The Rust follows [the machine](#the-machine), and the comparison runs the recursive `compile`. That's sound because `cg7_steps` proves that the two give the same result for every tree, a refusal included.
+
 The trees are the examples of the bytecode document, the edge cases and random trees. CE8 is compared at 5,000 deep and wide, since the model's appends take quadratic time on a tree nested in its base. The tests compile it at a million. CE9's tree is too big to build, and the count check is tested on its own.
 
 The run also fails when it compares fewer trees than it was told, or when a kind of node is in fewer than one tree in a thousand.
