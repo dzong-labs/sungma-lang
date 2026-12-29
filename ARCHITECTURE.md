@@ -10,6 +10,7 @@ Each part has one job, and depends only on those above it.
 - `non_empty` and `problems`: a list with at least one item, and every problem with a document.
 - `rewrite`: the tree a relation's rewrite is.
 - `namespace`: a namespace's relations, rewrites and constraints, checked whole when it's built. It knows no other namespace, so it answers what it refers to and leaves resolving that to the caller.
+- `identifiers`: maps a namespace in names to one in ids, with ids from a lookup the caller injects.
 - `tdl`: the parser and printer of TDL, as [the TDL specification](docs/specs/theory-documents.md) describes.
 
 Rewrites and namespaces are generic over how relations and namespaces are named, so a caller can hold them by name or by an id of its own.
@@ -34,6 +35,14 @@ Rewrites and namespaces are generic over how relations and namespaces are named,
 - `references` stops at the number of problems the caller sets, since there can be one for each constraint times each relation followed. The number is at least one. A list cut short holds that many problems and then `TooManyProblems`, at the relation of the first one left out.
 - `own_references` is `references` when the caller knows no other namespace, and is linear.
 - `namespaces_of_referenced_relations` lists the namespaces whose relations `references` checks. A plain resource constraint adds its namespace only when a fact-to-subjectset follows the relation that has it.
+
+## Ids
+
+- Parsing and compiling don't see the lookup, `Identifiers`.
+- Parsing and mapping are separate calls, so a caller can refuse a document before it creates ids for it.
+- There is one table for every name. A relation and a namespace with the same text share one id, since the tree says which an id is.
+- Every distinct name is asked for in one call, the namespace's own included. A table can't come back in the wrong order, as a list of ids could.
+- A table that lacks a name is refused, and so is one that gives two names one id, even a relation and a namespace. Entries that weren't asked for are ignored.
 
 ## Parser
 
