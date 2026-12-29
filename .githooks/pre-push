@@ -5,4 +5,5 @@
 set -e
 cargo llvm-cov --workspace --locked --fail-under-lines 95 --summary-only
 cargo audit --deny warnings
+cargo audit --deny warnings --no-fetch --file fuzz/Cargo.lock
 cargo deny --locked check bans licenses sources
