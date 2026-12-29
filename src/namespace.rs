@@ -154,14 +154,32 @@ where
         relations: Vec<Declared<R, N>>,
         depth: RewriteDepth,
     ) -> Result<Self, Problems<Problem>> {
-        let mut index = HashMap::new();
-        for (at, (relation, ..)) in relations.iter().enumerate() {
-            index.entry(relation.clone()).or_insert(at);
-        }
+        let index = first_declarations(&relations);
         let problems = problems(&relations, &index, depth.levels());
         if !problems.is_empty() {
             return Err(Problems(problems));
         }
+        Ok(Self::assembled(relations, index))
+    }
+
+    pub(crate) fn with_own_references(
+        relations: Vec<Declared<R, N>>,
+        depth: RewriteDepth,
+        own: &N,
+    ) -> Result<Self, Vec<Problem>> {
+        let index = first_declarations(&relations);
+        let mut found = problems(&relations, &index, depth.levels());
+        let namespace = Self::assembled(relations, index);
+        found.extend(namespace.own_references(own));
+        found.sort_by_key(|problem| problem.at);
+        if found.is_empty() {
+            Ok(namespace)
+        } else {
+            Err(found)
+        }
+    }
+
+    fn assembled(relations: Vec<Declared<R, N>>, index: HashMap<R, usize>) -> Self {
         let relations = relations
             .into_iter()
             .map(|(name, rewrite, constraints)| Relation {
@@ -170,7 +188,7 @@ where
                 constraints,
             })
             .collect();
-        Ok(Self { relations, index })
+        Self { relations, index }
     }
 
     #[expect(
@@ -346,6 +364,7 @@ where
         let factset_namespaces: HashMap<&R, Vec<&N>> = self
             .relations
             .iter()
+            .rev()
             .map(|declared| {
                 let mut seen = HashSet::new();
                 let namespaces = declared
@@ -360,11 +379,15 @@ where
             .collect();
         let mut namespaces_lacking: HashMap<(&R, &R), Vec<&N>> = HashMap::new();
         let mut problems = Vec::new();
+        let mut refused = HashSet::new();
+        let mut reported = HashSet::new();
         for (at, declared) in self.relations.iter().enumerate() {
             let name = LazyCell::new(|| quote(&declared.name.to_string()));
+            let first = self.index.get(&declared.name).copied().unwrap_or(at);
             for constraint in &declared.constraints {
                 if let Constraint::Subjectset(namespace, relation) = constraint
                     && undeclared(namespace, relation)
+                    && refused.insert((first, constraint))
                 {
                     let error = NamespaceError::UndeclaredConstraint {
                         relation: name.clone(),
@@ -376,7 +399,6 @@ where
                 }
             }
             let mut walked = HashSet::new();
-            let mut reported = HashSet::new();
             for (factset, computed) in declared.rewrite.fact_tos() {
                 if !walked.insert((factset, computed)) {
                     continue;
@@ -394,7 +416,7 @@ where
                             .collect()
                     });
                 for &namespace in namespaces.iter() {
-                    if reported.insert((namespace, computed)) {
+                    if reported.insert((first, namespace, computed)) {
                         let error = NamespaceError::UndeclaredFollowed {
                             relation: name.clone(),
                             namespace: quote(&namespace.to_string()),
@@ -424,6 +446,14 @@ fn push_within(
     }
     problems.push(Problem { at, error });
     ControlFlow::Continue(())
+}
+
+fn first_declarations<R: Eq + Hash + Clone, N>(relations: &[Declared<R, N>]) -> HashMap<R, usize> {
+    let mut index = HashMap::new();
+    for (at, (relation, ..)) in relations.iter().enumerate() {
+        index.entry(relation.clone()).or_insert(at);
+    }
+    index
 }
 
 fn one_to_one<A, B, E>(

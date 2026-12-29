@@ -16,6 +16,7 @@ Rewrites and namespaces are generic over how relations and namespaces are named,
 
 ## Names
 
+- A quote escapes what the standard library escapes when it shows a character for debugging, bar backslash and quote marks, plus the blank characters the library leaves as they are.
 - `new_unchecked` is for a trusted source, such as storage, which holds only names checked on the way in.
 
 ## Rewrites
@@ -33,6 +34,7 @@ Rewrites and namespaces are generic over how relations and namespaces are named,
 - `references` answers for a namespace's references to itself. It asks the caller whether another namespace declares a relation, and leaves a namespace the caller doesn't know to be checked elsewhere.
 - `references` stops at the number of problems the caller sets, since there can be one for each constraint times each relation followed. The number is at least one. A list cut short holds that many problems and then `TooManyProblems`, at the relation of the first one left out.
 - `own_references` is `references` when the caller knows no other namespace, and is linear.
+- The parser runs `own_references` whether or not the other checks pass, so one failed check can't hide another. A factset declared twice is read from its first declaration, and each of these problems is reported once for a relation name.
 - `namespaces_of_referenced_relations` lists the namespaces whose relations `references` checks. A plain resource constraint adds its namespace only when a fact-to-subjectset follows the relation that has it.
 
 ## Parser
@@ -41,6 +43,8 @@ Rewrites and namespaces are generic over how relations and namespaces are named,
 - A character no token starts with joins the name it's written against, so a malformed name is refused whole.
 - A rewrite is parsed from its own relation's lexemes only, so the next relation reads as the end.
 - The depth limit is held while the tree is built, and parentheses are counted apart from levels, since they add no level to the tree. No rewrite, however long, builds a deeper tree or recurses deeper than the limit.
+- A constraint list is closed when a `>` comes before the next `<`, header or end. A closed list holds no relation, so a name followed by `:` in it is a bad constraint. In a list left open, such a name starts the next relation. A `<` inside a list leaves it open, so `o<group<member>>` reads `group` as a relation. Each list's look ahead stops at the next `<`, so it stays linear.
+- Errors in a namespace with no full name, for want of its own name or its theory's, name no namespace. Under a theory with no name, a constraint written with `..` keeps the `..` in its name, so it never equals a name written without it. Under a theory with no usable name, two namespaces are the same only within one section.
 - A relation that fails is still declared, with constraints that agree with its rewrite, so the namespace reports nothing more about it.
 - A namespace's checks run after its syntax errors, so errors are put in document order as they arrive. One more than the cap is held, to show it was passed, and reading stops at the next header.
 - Under a theory whose name failed, names are checked as written and kept unchecked. The document is refused, so they never leave the parser. Only as much of the failed name is kept as a quote can show, since it's copied before every name under it.

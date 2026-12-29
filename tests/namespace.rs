@@ -69,7 +69,7 @@ fn a_namespace_document_is_refused_as_a_whole() -> TestResult {
     };
     assert_eq!(
         error.to_string(),
-        "line 3, column 3: namespace 'file', relation 'viewer': \
+        "line 3, column 3: namespace 'file': \
          relation 'viewer' references 'editor', which the namespace doesn't declare"
     );
     Ok(())
@@ -326,7 +326,7 @@ fn a_relation_reading_this_without_constraints_is_refused() -> TestResult {
     ));
     assert_eq!(
         viewer.to_string(),
-        "line 3, column 3: namespace 'file', relation 'viewer': \
+        "line 3, column 3: namespace 'file': \
          relation 'viewer' reads 'this' and declares no constraints"
     );
     Ok(())

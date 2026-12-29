@@ -230,6 +230,7 @@ A warning marks something legal that probably isn't what the author meant. It ne
 Errors are reported as they are encountered in the document, up to the error limit, then one that says there were more. Each carries a line, a column counted in characters from 1, and the namespace's full name, where it has them. A whole-namespace problem, such as a cycle, is reported at its relation:
 
 - A syntax error stops its rewrite, and parsing goes on with the next relation.
+- A constraint list is closed when a `>` comes before the next `<`, header or end. In a closed list nothing starts a relation. In one left open, a name followed by `<` or `:` does.
 - A relation whose rewrite fails is still declared, so references to it don't dangle.
 - Relations that reach each other report one cycle, at the first one the check meets, with the full path back to it.
 

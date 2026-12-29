@@ -119,7 +119,14 @@ pub fn references(own: &NamespaceName, relations: &Named) -> Vec<Reference> {
 }
 
 #[derive(Debug, Error)]
-#[error("{}{}{kind}", Self::at(*.place), Self::within(.namespace, .relation))]
+#[error(
+    "{}{}{kind}",
+    Self::at(*.place),
+    Self::within(
+        .namespace.as_ref().filter(|namespace| !.kind.names_namespace(namespace)),
+        .relation.as_ref().filter(|relation| !.kind.names_relation(relation))
+    )
+)]
 pub struct TdlError {
     pub namespace: Option<String>,
     pub relation: Option<String>,
@@ -134,19 +141,24 @@ impl TdlError {
         })
     }
 
-    fn within(namespace: &Option<String>, relation: &Option<String>) -> String {
+    fn within(namespace: Option<&String>, relation: Option<&String>) -> String {
         match (namespace, relation) {
             (Some(namespace), Some(relation)) => {
                 format!("namespace '{namespace}', relation '{relation}': ")
             }
             (Some(namespace), None) => format!("namespace '{namespace}': "),
-            _ => String::new(),
+            (None, Some(relation)) => format!("relation '{relation}': "),
+            (None, None) => String::new(),
         }
     }
 }
 
 #[derive(Debug, Error, PartialEq, Eq)]
-#[error("{}{}{kind}", TdlError::at(Some(*.place)), TdlError::within(.namespace, &None))]
+#[error(
+    "{}{}{kind}",
+    TdlError::at(Some(*.place)),
+    TdlError::within(.namespace.as_ref().filter(|_| !.kind.names_its_namespace()), None)
+)]
 pub struct Warning {
     pub namespace: Option<String>,
     pub place: Place,
@@ -165,6 +177,12 @@ pub enum WarningKind {
     TheoryReopened(String),
     #[error("namespace '{0}' declares no relations")]
     NoRelations(String),
+}
+
+impl WarningKind {
+    fn names_its_namespace(&self) -> bool {
+        matches!(self, WarningKind::NoRelations(_))
+    }
 }
 
 #[derive(Debug)]
@@ -198,6 +216,7 @@ pub fn parse_with(text: &str, settings: Settings) -> Result<Parsed, Refusal> {
         errors: Vec::new(),
         warnings: Vec::new(),
         opened_theories: HashSet::new(),
+        nameless: false,
         unmarked_namespaces: Vec::new(),
     };
     let namespaces = reader.document();
@@ -238,6 +257,7 @@ pub fn constraint(text: &str) -> Result<NamedConstraint, NameError> {
 enum Theory {
     None,
     Named(NamespaceName),
+    Missing,
     Failed(String),
 }
 
@@ -249,7 +269,7 @@ impl Theory {
     fn qualify(&self, written: &str) -> Result<NamespaceName, (NameError, NamespaceName)> {
         let unchecked = |name: String| NamespaceName::new_unchecked(name);
         match self {
-            Theory::None => written
+            Theory::None | Theory::Missing => written
                 .parse()
                 .map_err(|error| (error, unchecked(written.to_owned()))),
             Theory::Named(theory) => {
@@ -276,7 +296,10 @@ impl Theory {
         };
         let namespace = |written: &str| {
             match written.strip_prefix(OUTSIDE) {
-                Some(full) => full.parse(),
+                Some(full) => full.parse().map(|name| match self {
+                    Theory::Missing => NamespaceName::new_unchecked(written),
+                    _ => name,
+                }),
                 None => self.qualify(written).map_err(|(error, _)| error),
             }
             .map_err(whole)
@@ -298,6 +321,7 @@ struct Reader<'l, 'a> {
     errors: Vec<TdlError>,
     warnings: Vec<Warning>,
     opened_theories: HashSet<NamespaceName>,
+    nameless: bool,
     unmarked_namespaces: Vec<(NamespaceName, Place, NamespaceName)>,
 }
 
@@ -350,7 +374,9 @@ impl<'a> Reader<'_, 'a> {
         (place, kind): Failure,
     ) {
         let error = TdlError {
-            namespace: namespace.map(|name| quote(name.as_str())),
+            namespace: namespace
+                .filter(|_| !self.nameless)
+                .map(|name| quote(name.as_str())),
             relation: relation.map(quote),
             place,
             kind,
@@ -358,6 +384,22 @@ impl<'a> Reader<'_, 'a> {
         let at = self.errors.partition_point(|held| held.place <= place);
         self.errors.insert(at, error);
         self.errors.truncate(self.cap.saturating_add(1));
+    }
+
+    fn at_greater(&self) -> bool {
+        self.cursor.peek().token == Token::Greater
+    }
+
+    fn at_list_end(&self) -> bool {
+        matches!(self.cursor.peek().token, Token::Greater | Token::Less) || self.at_header()
+    }
+
+    fn list_closes(&mut self) -> bool {
+        let start = self.cursor.at;
+        self.skip_until(Self::at_list_end);
+        let closes = self.at_greater();
+        self.cursor.at = start;
+        closes
     }
 
     fn recover(&mut self) {
@@ -413,18 +455,24 @@ impl<'a> Reader<'_, 'a> {
         let mut theory = Theory::None;
         let mut namespaces = Vec::new();
         let mut seen = HashSet::new();
+        let mut seen_in_section = HashSet::new();
         for _ in 0..self.cursor.lexemes.len() {
             if self.errors.len() > self.cap {
                 break;
             }
             if self.at_keyword("theory") {
                 theory = self.theory();
+                seen_in_section.clear();
             } else if self.at_keyword("namespace") {
                 let place = self.cursor.next().place;
                 self.cursor.next();
                 let name = match self.namespace_name(&theory) {
                     Ok(name) => {
-                        if !seen.insert(name.clone()) {
+                        let declared = match theory {
+                            Theory::Missing | Theory::Failed(_) => &mut seen_in_section,
+                            Theory::None | Theory::Named(_) => &mut seen,
+                        };
+                        if !declared.insert(name.clone()) {
                             let kind = ErrorKind::DuplicateNamespace(quote(name.as_str()));
                             self.push(Some(&name), None, (Some(place), kind));
                         }
@@ -463,7 +511,7 @@ impl<'a> Reader<'_, 'a> {
         let Some((first, written)) = self.written_name_unless_relation() else {
             let failure = syntax(self.cursor.peek(), "a theory name");
             self.push(None, None, failure);
-            return Theory::Failed(String::new());
+            return Theory::Missing;
         };
         let place = Some(first.place);
         if written.contains('.') {
@@ -493,7 +541,9 @@ impl<'a> Reader<'_, 'a> {
     }
 
     fn namespace_name(&mut self, theory: &Theory) -> Result<NamespaceName, NamespaceName> {
-        let Some((first, written)) = self.written_name_unless_relation() else {
+        let written = self.written_name_unless_relation();
+        self.nameless = written.is_none() || matches!(theory, Theory::Missing);
+        let Some((first, written)) = written else {
             let failure = syntax(self.cursor.peek(), "a namespace name");
             self.push(None, None, failure);
             return Err(NamespaceName::new_unchecked(""));
@@ -557,19 +607,17 @@ impl<'a> Reader<'_, 'a> {
             written_at.push((written, lexeme.place));
             relations.push((name, rewrite, constraints));
         }
-        let (checked, problems) = match Namespace::with_depth(relations, self.depth) {
-            Ok(relations) => {
-                let problems = relations.own_references(namespace);
-                (Some(relations), problems)
+        match Namespace::with_own_references(relations, self.depth, namespace) {
+            Ok(relations) => Some(relations),
+            Err(problems) => {
+                for Problem { at, error } in problems {
+                    let (written, place) = written_at[at];
+                    let failure = (Some(place), ErrorKind::Namespace(error));
+                    self.push(Some(namespace), Some(written), failure);
+                }
+                None
             }
-            Err(Problems(problems)) => (None, problems),
-        };
-        for Problem { at, error } in problems {
-            let (written, place) = written_at[at];
-            let failure = (Some(place), ErrorKind::Namespace(error));
-            self.push(Some(namespace), Some(written), failure);
         }
-        checked
     }
 
     fn constraints(
@@ -579,8 +627,9 @@ impl<'a> Reader<'_, 'a> {
         theory: &Theory,
     ) -> (Vec<NamedConstraint>, bool) {
         let mut constraints = Vec::new();
+        let closed = self.list_closes();
         for _ in 0..self.cursor.lexemes.len() {
-            let failure = match self.constraint(namespace, theory) {
+            let failure = match self.constraint(namespace, theory, closed) {
                 Ok(constraint) => {
                     constraints.push(constraint);
                     match self.cursor.peek().token {
@@ -600,11 +649,11 @@ impl<'a> Reader<'_, 'a> {
             self.push(Some(namespace), Some(name.as_str()), failure);
             break;
         }
-        self.skip_until(|reader| {
-            reader.at_boundary() || reader.cursor.peek().token == Token::Greater
-        });
-        if self.cursor.peek().token == Token::Greater {
+        if closed {
+            self.skip_until(Self::at_greater);
             self.cursor.next();
+        } else {
+            self.recover();
         }
         (constraints, true)
     }
@@ -613,10 +662,12 @@ impl<'a> Reader<'_, 'a> {
         &mut self,
         namespace: &NamespaceName,
         theory: &Theory,
+        closed: bool,
     ) -> Result<NamedConstraint, Failure> {
-        let Some((first, written)) = self.written_name_unless_relation() else {
+        if !joins_into_name(self.cursor.peek().token) || (!closed && self.at_relation()) {
             return Err(syntax(self.cursor.peek(), CONSTRAINT));
-        };
+        }
+        let (first, written) = self.written_name();
         let constraint = theory
             .constraint(written)
             .map_err(|error| (Some(first.place), ErrorKind::Name(error)))?;
