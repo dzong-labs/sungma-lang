@@ -7,7 +7,7 @@ How Sungma-lang's parts fit together. The [README](README.md) says what Sungma-l
 Each part has one job, and depends only on those above it.
 
 - `name`: the names of namespaces and relations, checked as they're parsed, and text as an error quotes it.
-- `non_empty` and `problems`: a list with at least one item, every problem with a document, and the most errors reported.
+- `non_empty` and `problems`: a list with at least one item, every problem with a document, and the most errors and warnings reported.
 - `rewrite`: the tree a relation's rewrite is.
 - `namespace`: a namespace's relations, rewrites and constraints, checked whole when it's built. It knows no other namespace, so it answers what it refers to and leaves resolving that to the caller.
 - `identifiers`: maps a namespace in names to one in ids, with ids from a lookup the caller injects.
@@ -28,6 +28,7 @@ Rewrites and namespaces are generic over how relations and namespaces are named,
 ## Namespaces
 
 - A cycle of computed subjectsets comes back to its relation without reading a fact, so it can never establish a membership. A cycle through a fact-to-subjectset reads a fact at each step, so it's left to evaluation.
+- A cycle's error names its first 10 relations and counts the rest, since one cycle can hold every relation of a namespace.
 - A namespace may declare no relations. Its resources are then only subjects of facts in other namespaces, as a `user` type is in other ReBAC models.
 - Checking is linear in the size of a namespace, taking hashing as constant, plus `p log p` to sort `p` problems, since namespaces are untrusted input. Each rewrite is walked a fixed number of times, and a cycle's shortest path is searched for only within its own strongly connected component.
 - The depth check stops at the limit and the cycle search keeps its own stack, so neither overflows the call stack on a deeper tree or a long chain. Cloning, comparing, mapping or listing the names of a tree recurses to its full depth. Dropping one keeps a stack of its own, so a tree built in code and refused for its depth can't overflow the call stack.
@@ -66,6 +67,7 @@ Rewrites and namespaces are generic over how relations and namespaces are named,
 - A relation that fails is still declared, with constraints that agree with its rewrite, so the namespace reports nothing more about it.
 - A namespace's checks run after its syntax errors, so errors are sorted by place once, at the end, and then cut to 50. Errors at the same place keep the order they were found in. All of one namespace's errors are held until then, and reading stops at the next header.
 - Under a theory whose name failed, names are checked as written and kept unchecked. The document is refused, so they never leave the parser. Only as much of the failed name is kept as a quote can show, since it's copied before every name under it.
+- `parse` gives the first 50 warnings and then `TooManyWarnings`, which has no place, so a warning's place is optional. A constraint that names a namespace outside the document is known only at the end, so up to 51 of those join the others, and they're sorted once.
 - `parse_one` reads a document of one namespace and leaves out its warnings. A caller that wants them uses `parse`.
 - The parser has no size limit. Limiting a request's size is the edge's job, and a stored version is read back whatever its size.
 

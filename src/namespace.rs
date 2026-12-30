@@ -17,6 +17,8 @@ use crate::{
 
 pub const MAX_REWRITE_DEPTH: usize = 100;
 
+pub const MAX_CYCLE_RELATIONS: usize = 10;
+
 pub const IDENTITY: &str = "@identity";
 
 #[derive(Debug, Error, PartialEq, Eq)]
@@ -27,8 +29,8 @@ pub enum NamespaceError {
     DuplicateRelation(String),
     #[error("relation '{relation}' references '{target}', which the namespace doesn't declare")]
     DanglingReference { relation: String, target: String },
-    #[error("rewrite cycle: {}", .path.join(" -> "))]
-    RewriteCycle { path: Vec<String> },
+    #[error("rewrite cycle: {}{}", .path.join(" -> "), and_more(*.more))]
+    RewriteCycle { path: Vec<String>, more: usize },
     #[error("relation '{0}' reads 'this' and declares no constraints")]
     Unconstrained(String),
     #[error("relation '{0}' declares constraints and doesn't read 'this'")]
@@ -59,6 +61,14 @@ pub enum NamespaceError {
     NamespacesMappedAlike(String),
     #[error("more than {MAX_ERRORS} problems, the rest not listed")]
     TooManyProblems,
+}
+
+fn and_more(relations: usize) -> String {
+    if relations == 0 {
+        String::new()
+    } else {
+        format!(", and {relations} more")
+    }
 }
 
 #[derive(Debug, Error, PartialEq, Eq)]
@@ -447,12 +457,16 @@ fn problems<R: Eq + Hash + Display, N: Eq + Hash + Display>(
     for at in 0..relations.len() {
         components.visit(at);
     }
-    for cycle in components.cycles {
+    for mut cycle in components.cycles {
+        let more = (cycle.len() - 1).saturating_sub(MAX_CYCLE_RELATIONS);
+        if more > 0 {
+            cycle.truncate(MAX_CYCLE_RELATIONS);
+        }
         let path = cycle
             .iter()
             .map(|&at| quote(&relations[at].0.to_string()))
             .collect();
-        problem(cycle[0], NamespaceError::RewriteCycle { path });
+        problem(cycle[0], NamespaceError::RewriteCycle { path, more });
     }
     problems.sort_by_key(|problem| problem.at);
     problems

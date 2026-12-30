@@ -11,7 +11,7 @@ use thiserror::Error;
 use crate::{
     name::{MAX_QUOTE_BYTES, NameError, NamespaceName, RelationName, quote},
     namespace::{Constraint, IDENTITY, Namespace, Problem},
-    problems::{MAX_ERRORS, Problems},
+    problems::{MAX_ERRORS, MAX_WARNINGS, Problems},
     rewrite::Rewrite,
 };
 pub use print::print;
@@ -112,12 +112,12 @@ impl TdlError {
 #[derive(Debug, Error, PartialEq, Eq)]
 #[error(
     "{}{}{kind}",
-    TdlError::at(Some(*.place)),
+    TdlError::at(*.place),
     TdlError::within(.namespace.as_ref().filter(|_| !.kind.names_its_namespace()), None)
 )]
 pub struct Warning {
     pub namespace: Option<String>,
-    pub place: Place,
+    pub place: Option<Place>,
     pub kind: WarningKind,
 }
 
@@ -133,6 +133,8 @@ pub enum WarningKind {
     TheoryReopened(String),
     #[error("namespace '{0}' declares no relations")]
     NoRelations(String),
+    #[error("too many warnings; the first {MAX_WARNINGS} are reported")]
+    TooManyWarnings,
 }
 
 impl WarningKind {
@@ -199,6 +201,20 @@ fn unplaced(kind: ErrorKind) -> TdlError {
         place: None,
         kind,
     }
+}
+
+fn first_in_order<T>(
+    mut found: Vec<T>,
+    place: fn(&T) -> Option<Place>,
+    limit: usize,
+    more: T,
+) -> Vec<T> {
+    found.sort_by_key(place);
+    if found.len() > limit {
+        found.truncate(limit);
+        found.push(more);
+    }
+    found
 }
 
 pub fn constraint(text: &str) -> Result<NamedConstraint, NameError> {
@@ -644,7 +660,7 @@ impl<'a> Reader<'_, 'a> {
     fn warn(&mut self, namespace: Option<&NamespaceName>, place: Place, kind: WarningKind) {
         self.warnings.push(Warning {
             namespace: namespace.map(|name| quote(name.as_str())),
-            place,
+            place: Some(place),
             kind,
         });
     }
@@ -654,15 +670,21 @@ impl<'a> Reader<'_, 'a> {
             .iter()
             .map(|document| &document.namespace)
             .collect();
-        for (namespace, place, named) in std::mem::take(&mut self.unmarked_namespaces) {
-            if !declared.contains(&named) {
-                let kind = WarningKind::NotInDocument(quote(named.as_str()));
-                self.warn(Some(&namespace), place, kind);
-            }
+        let unknown = std::mem::take(&mut self.unmarked_namespaces)
+            .into_iter()
+            .filter(|(_, _, named)| !declared.contains(named))
+            .take(MAX_WARNINGS + 1);
+        for (namespace, place, named) in unknown {
+            let kind = WarningKind::NotInDocument(quote(named.as_str()));
+            self.warn(Some(&namespace), place, kind);
         }
-        let mut warnings = std::mem::take(&mut self.warnings);
-        warnings.sort_by_key(|warning| warning.place);
-        warnings
+        let more = Warning {
+            namespace: None,
+            place: None,
+            kind: WarningKind::TooManyWarnings,
+        };
+        let warnings = std::mem::take(&mut self.warnings);
+        first_in_order(warnings, |warning| warning.place, MAX_WARNINGS, more)
     }
 
     fn refuse_in_comments(&mut self, refused: Vec<(Place, char)>) {
@@ -679,12 +701,13 @@ impl<'a> Reader<'_, 'a> {
         if self.errors.is_empty() {
             return None;
         }
-        let mut errors = std::mem::take(&mut self.errors);
-        errors.sort_by_key(|error| error.place);
-        if errors.len() > MAX_ERRORS {
-            errors.truncate(MAX_ERRORS);
-            errors.push(unplaced(ErrorKind::TooManyErrors));
-        }
-        Some(errors)
+        let more = unplaced(ErrorKind::TooManyErrors);
+        let errors = std::mem::take(&mut self.errors);
+        Some(first_in_order(
+            errors,
+            |error| error.place,
+            MAX_ERRORS,
+            more,
+        ))
     }
 }

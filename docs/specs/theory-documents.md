@@ -212,7 +212,7 @@ A caller that expects a single namespace can parse the document as one. A docume
 
 ## Warnings
 
-A warning marks something legal that probably isn't what the author meant. It never refuses a document. The parser returns its warnings alongside the namespaces, each with a line, a column and the namespace's full name, where it has one, and the caller decides what to do with them. The parser warns when:
+A warning marks something legal that probably isn't what the author meant. It never refuses a document. The parser returns its warnings alongside the namespaces, in the order of the document, up to the warning limit, then one that says there were more. Each carries a line, a column and the namespace's full name, where it has them, and the caller decides what to do with them. The parser warns when:
 
 - a constraint written without `..` names a namespace that isn't in the document, such as `<grop#member>` under a theory with a `group` namespace. A constraint written with `..` gives the full name on purpose, so it doesn't warn;
 - `..` appears outside any theory, where it changes nothing;
@@ -223,6 +223,8 @@ A warning marks something legal that probably isn't what the author meant. It ne
 
 - Rewrite depth: at most 100.
 - Errors: at most 50.
+- Warnings: at most 50.
+- Relations named in a cycle's error: at most 10.
 - A full namespace name: 256 bytes.
 - A relation name: 64 bytes.
 
@@ -234,7 +236,7 @@ Errors are reported as they are encountered in the document, up to the error lim
 - After an error in a header's name, the relations or namespaces below it are still read. After stray text inside a namespace, parsing goes on with the next relation or header, and after stray text outside one, with the next header.
 - A constraint list is closed when a `>` comes before the next `<`, header or end. In a closed list nothing starts a relation. In one left open, a name followed by `<` or `:` does. After an error in a closed list, parsing goes on after its `>`, and after one in a list left open, with the next relation.
 - A relation whose rewrite fails is still declared, so references to it don't dangle.
-- Relations that reach each other report one cycle, at the first one the check meets, with the full path back to it.
+- Relations that reach each other report one cycle, at the first one the check meets, with the path back to it, cut after 10 relations.
 
 Each error is a variant of one enum, carrying the names involved. There are no string codes.
 
@@ -302,7 +304,7 @@ The parser takes untrusted input in a security system, so its tests cover hostil
 
 1. Each check in [Checks](#checks) refuses what it should, including a relation that excludes itself, and allows cycles through a fact-to-subjectset and relations that share a target.
 2. An empty constraint list, an entry twice, or a malformed entry is refused.
-3. A dangling target within a namespace is reported once per relation that names it, and a set of relations that reach each other is one cycle error with the full path.
+3. A dangling target within a namespace is reported once per relation that names it, and a set of relations that reach each other is one cycle error. It names at most 10 relations, and says how many more a longer cycle has.
 4. A constraint that names another namespace isn't checked, whether that namespace is in the document or not.
 
 #### References
@@ -313,6 +315,7 @@ The parser takes untrusted input in a security system, so its tests cover hostil
 
 1. Each warning in [Warnings](#warnings) is given where it should be, with its line, column and namespace, and the document is still accepted.
 2. A constraint written with `..` doesn't warn, whether or not its namespace is in the document.
+3. Warnings come in document order and stop at 50, then one says there were more.
 
 #### Errors
 
