@@ -77,7 +77,7 @@ A document can be read as the grammar says and still not as a person takes it. N
 
 PG8 covers it. A quote is at most 64 bytes, and escapes control and invisible characters and those that set text direction, so a name can't add a line to a log or recolor a terminal (PE12). Every name and character an error or a warning of the parser takes from a document is quoted, as is every name in `NamespaceError` and in a missing or shared id. Tests: `an_error_quotes_a_bounded_and_escaped_cut`, `an_error_escapes_hidden_characters`, `a_problem_quotes_the_names_it_carries`, `a_name_error_quotes_a_bounded_and_escaped_cut_of_the_text`.
 
-Right-to-left letters are quoted as they are, and can change the order in which a message shows. [#71](https://github.com/dzong-labs/sungma-lang/issues/71) asks whether to escape them.
+A quote escapes right-to-left characters too, so they can't change the order in which a message shows (PG8). Tests: `a_quote_escapes_right_to_left_characters`, `a_quote_shows_left_to_right_characters`, `an_error_escapes_hidden_characters`.
 
 Whoever may see an error or a warning sees part of the document.
 
