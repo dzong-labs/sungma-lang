@@ -143,5 +143,17 @@ pub fn quote(text: &str) -> String {
 
 fn is_hidden(c: char) -> bool {
     matches!(c, '\u{2800}' | '\u{13441}' | '\u{13442}' | '\u{1d159}')
+        || is_right_to_left(c)
         || (c.escape_debug().next() == Some('\\') && !matches!(c, '\\' | '\'' | '"'))
+}
+
+fn is_right_to_left(c: char) -> bool {
+    matches!(
+        c,
+        '\u{0590}'..='\u{08ff}'
+            | '\u{fb1d}'..='\u{fdff}'
+            | '\u{fe70}'..='\u{feff}'
+            | '\u{10800}'..='\u{10fff}'
+            | '\u{1e800}'..='\u{1efff}'
+    )
 }

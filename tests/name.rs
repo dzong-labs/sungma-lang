@@ -161,3 +161,41 @@ fn a_cut_quote_fits_its_bound_with_the_cut_mark() {
     assert_eq!(cut, format!("{}...", text(MAX_QUOTE_BYTES - 3)));
     assert_eq!(cut.len(), MAX_QUOTE_BYTES);
 }
+
+#[test]
+fn a_quote_escapes_right_to_left_characters() {
+    for c in [
+        '\u{05d0}',
+        '\u{0627}',
+        '\u{0661}',
+        '\u{066b}',
+        '\u{10900}',
+        '\u{1e900}',
+        '\u{0590}',
+        '\u{08ff}',
+        '\u{fb1d}',
+        '\u{fdff}',
+        '\u{fe70}',
+        '\u{feff}',
+        '\u{10800}',
+        '\u{10fff}',
+        '\u{1e800}',
+        '\u{1efff}',
+    ] {
+        assert_eq!(
+            quote(&c.to_string()),
+            format!("\\u{{{:04x}}}", u32::from(c))
+        );
+    }
+}
+
+#[test]
+fn a_quote_shows_left_to_right_characters() {
+    for text in [
+        "Größe ÄÖÜäöüß",
+        "Жёлудь",
+        "\u{058f}\u{0903}\u{fb17}\u{ff01}\u{10000}\u{11003}\u{1e7fe}\u{1f000}",
+    ] {
+        assert_eq!(quote(text), text);
+    }
+}

@@ -18,7 +18,7 @@ Rewrites and namespaces are generic over how relations and namespaces are named,
 
 ## Names
 
-- A quote escapes what the standard library escapes when it shows a character for debugging, bar backslash and quote marks, plus the blank characters the library leaves as they are.
+- A quote escapes what the standard library escapes when it shows a character for debugging, bar backslash and quote marks, plus right-to-left characters and the blank characters the library leaves as they are.
 - `new_unchecked` is for a trusted source, such as storage, which holds only names checked on the way in.
 
 ## Rewrites
