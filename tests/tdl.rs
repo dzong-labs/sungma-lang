@@ -1,31 +1,25 @@
 mod grammar;
 
-use std::{
-    num::NonZeroUsize,
-    time::{Duration, Instant},
-};
+use std::time::{Duration, Instant};
 
 use proptest::{collection::vec, prelude::*};
 use sungma_lang::tdl::{
-    self, DEFAULT_MAX_ERRORS, ErrorKind, Named, NamedConstraint, NamespaceDocument, Place, Refusal,
-    Settings, TdlError,
+    self, ErrorKind, Named, NamedConstraint, NamespaceDocument, Place, Refusal, TdlError,
 };
 use sungma_lang::{
     name::{
         MAX_NAMESPACE_BYTES, MAX_QUOTE_BYTES, MAX_RELATION_BYTES, NameError, NamespaceName,
         RelationName,
     },
-    namespace::{Constraint, Namespace, NamespaceError, RewriteDepth},
+    namespace::{Constraint, MAX_REWRITE_DEPTH, Namespace, NamespaceError},
     nonempty,
-    problems::Problems,
+    problems::{MAX_ERRORS, Problems},
     rewrite::Rewrite::{self, Computed, FactTo, Intersection, This, Union},
 };
 
 use grammar::{DECLARED, exclusion, fact_to, intersection, name, union};
 
 const LARGE: usize = 2 * 1024 * 1024;
-
-const DEEPEST: usize = RewriteDepth::MAX.levels();
 
 type TestResult<T = ()> = Result<T, Box<dyn std::error::Error + Send + Sync>>;
 
@@ -941,9 +935,7 @@ fn a_computed_subjectset_in_another_namespace_is_not_a_reference() -> TestResult
 ")?;
     assert_eq!(references_of(&document), ["folder"]);
     let own = namespace_name("file");
-    let problems = document
-        .relations
-        .references(&own, |_, _| Some(false), NonZeroUsize::MAX);
+    let problems = document.relations.references(&own, |_, _| Some(false));
     assert!(problems.is_empty());
     Ok(())
 }
@@ -1786,24 +1778,6 @@ fn messages(text: &str) -> TestResult<Vec<String>> {
     Ok(refused(text)?.iter().map(ToString::to_string).collect())
 }
 
-fn capped(text: &str, cap: usize) -> TestResult<Vec<TdlError>> {
-    let settings = Settings {
-        errors: cap,
-        ..Settings::default()
-    };
-    let refusal = tdl::parse_with(text, settings)
-        .err()
-        .ok_or("a refused document")?;
-    Ok(refusal.0)
-}
-
-#[test]
-fn an_error_cap_of_any_size_is_held() -> TestResult {
-    let text = format!("namespace: t\n{}", undeclared(3));
-    assert_eq!(capped(&text, usize::MAX)?.len(), 3);
-    Ok(())
-}
-
 #[test]
 fn a_header_isnt_read_inside_a_malformed_name() -> TestResult {
     for text in [
@@ -1830,106 +1804,103 @@ fn undeclared(count: usize) -> String {
         .collect()
 }
 
-fn too_many(error: &TdlError, cap: usize) -> bool {
-    matches!(error.kind, ErrorKind::TooManyErrors(at) if at == cap) && error.place.is_none()
+fn too_many(error: &TdlError) -> bool {
+    matches!(error.kind, ErrorKind::TooManyErrors) && error.place.is_none()
 }
 
 #[test]
-fn errors_stop_at_the_cap() -> TestResult {
-    assert_eq!(Settings::default().errors, DEFAULT_MAX_ERRORS);
-    assert_eq!(DEFAULT_MAX_ERRORS, 50);
-    let errors = refused(&format!("namespace: t\n{}", undeclared(55)))?;
-    assert_eq!(errors.len(), DEFAULT_MAX_ERRORS + 1);
+fn errors_stop_at_fifty() -> TestResult {
+    assert_eq!(MAX_ERRORS, 50);
+    let errors = refused(&format!("namespace: t\n{}", undeclared(50)))?;
+    assert_eq!(errors.len(), 50);
+    assert!(!errors.iter().any(too_many));
+    let errors = refused(&format!("namespace: t\n{}", undeclared(51)))?;
+    assert_eq!(errors.len(), 51);
     let [.., before, last] = errors.as_slice() else {
         return Err("too few errors".into());
     };
-    assert!(too_many(last, DEFAULT_MAX_ERRORS));
+    assert!(too_many(last));
     assert_eq!(before.relation.as_deref(), Some("r49"));
     assert_eq!(
         last.to_string(),
         "too many errors; the first 50 are reported"
     );
-    let errors = capped("namespace: t\n  a: x\n  b: y\n", 1)?;
-    let [first, second] = errors.as_slice() else {
-        return Err(format!("expected two errors, got {errors:?}").into());
-    };
-    assert_eq!(first.relation.as_deref(), Some("a"));
-    assert!(too_many(second, 1), "{errors:?}");
-    for cap in [1, 3, 7] {
-        let errors = capped(&format!("namespace: t\n{}", undeclared(cap)), cap)?;
-        assert_eq!(errors.len(), cap);
-        assert!(
-            errors
-                .iter()
-                .all(|error| !matches!(error.kind, ErrorKind::TooManyErrors(_)))
-        );
-    }
     let text = format!(
         "namespace: a\n{}namespace: b\n  r: undeclared\n",
-        undeclared(3)
+        undeclared(50)
     );
-    let errors = capped(&text, 3)?;
-    assert_eq!(errors.len(), 4);
-    assert!(too_many(errors.last().ok_or("no error")?, 3));
-    let many: String = (0..10 * DEFAULT_MAX_ERRORS)
+    let errors = refused(&text)?;
+    assert_eq!(errors.len(), 51);
+    assert!(too_many(errors.last().ok_or("no error")?));
+    let many: String = (0..10 * MAX_ERRORS)
         .map(|i| format!("namespace: n{i}\n  r: undeclared\n"))
         .collect();
-    assert_eq!(refused(&many)?.len(), DEFAULT_MAX_ERRORS + 1);
+    assert_eq!(refused(&many)?.len(), MAX_ERRORS + 1);
     Ok(())
 }
 
 #[test]
-fn errors_past_the_cap_keep_the_earliest_in_document_order() -> TestResult {
+fn a_namespace_that_misses_its_own_relations_past_the_limit_says_so() -> TestResult {
+    let constraints: Vec<_> = (0..=MAX_ERRORS).map(|i| format!("t#x{i}")).collect();
+    let errors = refused(&format!("namespace: t\n  r<{}>\n", constraints.join(", ")))?;
+    assert_eq!(errors.len(), MAX_ERRORS + 1);
+    for (at, error) in errors.iter().take(MAX_ERRORS).enumerate() {
+        assert!(error.to_string().contains(&format!("'t#x{at}'")), "{error}");
+    }
+    assert!(too_many(errors.last().ok_or("no error")?));
+    Ok(())
+}
+
+#[test]
+fn errors_past_the_limit_keep_the_earliest_in_document_order() -> TestResult {
     let text = format!("namespace: t\n{}", "  a<\n".repeat(1000));
-    for cap in [1, 2, 5, 50] {
-        let errors = capped(&text, cap)?;
-        assert_eq!(errors.len(), cap + 1, "{cap}");
-        assert!(too_many(errors.last().ok_or("no error")?, cap));
-        for (at, error) in errors.iter().take(cap).enumerate() {
-            assert_eq!(error.place, place(3 + at / 2, 3), "{cap}: {error}");
-            if at % 2 == 0 {
-                assert!(matches!(error.kind, ErrorKind::Syntax { .. }), "{error}");
-            } else {
-                assert!(matches!(error.kind, ErrorKind::Namespace(_)), "{error}");
-            }
+    let errors = refused(&text)?;
+    assert_eq!(errors.len(), MAX_ERRORS + 1);
+    assert!(too_many(errors.last().ok_or("no error")?));
+    for (at, error) in errors.iter().take(MAX_ERRORS).enumerate() {
+        assert_eq!(error.place, place(3 + at / 2, 3), "{error}");
+        if at % 2 == 0 {
+            assert!(matches!(error.kind, ErrorKind::Syntax { .. }), "{error}");
+        } else {
+            assert!(matches!(error.kind, ErrorKind::Namespace(_)), "{error}");
         }
     }
     Ok(())
 }
 
 #[test]
-fn a_comment_full_of_refused_characters_stops_at_the_cap() -> TestResult {
+fn a_comment_full_of_refused_characters_stops_at_the_limit() -> TestResult {
     let text = format!("//{}", "\u{1}".repeat(LARGE));
     let errors = refused(&text)?;
-    assert_eq!(errors.len(), DEFAULT_MAX_ERRORS + 1);
-    for (at, error) in errors.iter().take(DEFAULT_MAX_ERRORS).enumerate() {
+    assert_eq!(errors.len(), MAX_ERRORS + 1);
+    for (at, error) in errors.iter().take(MAX_ERRORS).enumerate() {
         assert_eq!(error.place, place(1, 3 + at), "{error}");
     }
     let last = errors.last().ok_or("no error")?;
-    assert!(too_many(last, DEFAULT_MAX_ERRORS), "{last}");
+    assert!(too_many(last), "{last}");
     Ok(())
 }
 
 #[test]
 fn errors_in_comments_are_in_document_order_with_the_others() -> TestResult {
-    let text = "namespace: t // \u{1}\n  r: é // \u{1}\u{1}\n  s: é\n";
-    let places = [
-        place(1, 17),
-        place(2, 6),
-        place(2, 11),
-        place(2, 12),
-        place(3, 6),
-    ];
-    for cap in 1..=places.len() {
-        let errors = capped(text, cap)?;
-        let found: Vec<_> = errors.iter().map(|error| error.place).collect();
-        let mut expected = places[..].to_vec();
-        expected.truncate(cap);
-        if cap < places.len() {
-            expected.push(None);
-        }
-        assert_eq!(found, expected, "{cap}");
-    }
+    let places = |text: &str| -> TestResult<Vec<_>> {
+        Ok(refused(text)?.iter().map(|error| error.place).collect())
+    };
+    assert_eq!(
+        places("namespace: t // \u{1}\n  r: é // \u{1}\u{1}\n  s: é\n")?,
+        [
+            place(1, 17),
+            place(2, 6),
+            place(2, 11),
+            place(2, 12),
+            place(3, 6),
+        ]
+    );
+    let early = places(&format!("namespace: t // \u{1}\n{}", undeclared(50)))?;
+    assert_eq!(early.first(), Some(&place(1, 17)));
+    assert_eq!(early.get(49..), Some([place(50, 3), None].as_slice()));
+    let late = places(&format!("namespace: t\n{}// \u{1}\n", undeclared(50)))?;
+    assert_eq!(late.get(49..), Some([place(51, 3), None].as_slice()));
     Ok(())
 }
 
@@ -2025,7 +1996,7 @@ fn a_huge_failed_theory_name_is_quoted_cut_in_every_name_under_it() -> TestResul
         "theory: {theory}\nnamespace: a\n  r<{}>\n",
         constraints.join(", ")
     ))?;
-    assert!(errors.len() > DEFAULT_MAX_ERRORS / 2);
+    assert!(errors.len() > MAX_ERRORS / 2);
     let cut = format!("{}...", "t".repeat(MAX_QUOTE_BYTES - 3));
     for error in &errors {
         assert!(error.to_string().len() < ERROR_BYTES, "{error}");
@@ -2047,7 +2018,7 @@ fn a_huge_malformed_relation_name_is_quoted_cut_in_every_problem() -> TestResult
         "namespace: a\n  {relation}: {}\n",
         targets.join(" | ")
     ))?;
-    assert_eq!(errors.len(), DEFAULT_MAX_ERRORS + 1);
+    assert_eq!(errors.len(), MAX_ERRORS + 1);
     for error in &errors {
         assert!(error.to_string().len() < ERROR_BYTES, "{error}");
     }
@@ -2231,25 +2202,14 @@ fn with_stack(bytes: usize, test: impl FnOnce() -> TestResult + Send + 'static) 
         .map_err(|_| "the test panicked")?
 }
 
-fn depth_of(levels: usize) -> TestResult<RewriteDepth> {
-    RewriteDepth::new(levels).ok_or_else(|| format!("{levels} is past the upper limit").into())
-}
-
 #[test]
-fn the_deepest_setting_fits_a_small_stack() -> TestResult {
+fn the_depth_limit_fits_a_small_stack() -> TestResult {
     with_stack(2 * 1024 * 1024, || {
-        let settings = Settings {
-            depth: RewriteDepth::MAX,
-            ..Settings::default()
-        };
-        assert!(tdl::parse_with(&depth_case(&grouped(200_000)), settings).is_err());
-        tdl::parse_with(&depth_case(&grouped(DEEPEST)), settings)?;
-        tdl::parse_with(&right_grouped(DEEPEST), settings)?;
-        let union = (1..DEEPEST).fold(This, |rewrite, _| Union(nonempty![rewrite]));
-        let namespace = Namespace::with_depth(
-            vec![(relation("r"), union, vec![Constraint::Identity])],
-            RewriteDepth::MAX,
-        )?;
+        assert!(tdl::parse(&depth_case(&grouped(200_000))).is_err());
+        tdl::parse(&depth_case(&grouped(MAX_REWRITE_DEPTH)))?;
+        tdl::parse(&right_grouped(MAX_REWRITE_DEPTH))?;
+        let union = (1..MAX_REWRITE_DEPTH).fold(This, |rewrite, _| Union(nonempty![rewrite]));
+        let namespace = Namespace::new(vec![(relation("r"), union, vec![Constraint::Identity])])?;
         let mapped: Named = namespace.map(Clone::clone, Clone::clone)?;
         assert_eq!(
             mapped.rewrite(&relation("r")),
@@ -2264,51 +2224,31 @@ fn the_deepest_setting_fits_a_small_stack() -> TestResult {
 #[test]
 fn the_depth_limit_holds_for_levels_and_for_parentheses() -> TestResult {
     const AT: usize = "  r<@identity>: ".len();
-    for settings in [
-        Settings::default(),
-        Settings {
-            depth: depth_of(7)?,
-            ..Settings::default()
-        },
-        Settings {
-            depth: depth_of(DEEPEST / 2)?,
-            ..Settings::default()
-        },
-    ] {
-        let depth = settings.depth.levels();
-        let parse = |text: &str| tdl::parse_with(text, settings);
-        parse(&depth_case(&chain(depth)))?;
-        let Problems(errors) = parse(&depth_case(&chain(depth + 1)))
-            .err()
-            .ok_or("past the limit")?;
-        let [error] = errors.as_slice() else {
-            return Err(format!("expected one error, got {errors:?}").into());
-        };
-        assert!(
-            matches!(
-                error.kind,
-                ErrorKind::Namespace(NamespaceError::TooDeep(limit)) if limit == depth
-            ),
-            "{error}"
-        );
-        assert_eq!(error.place, place(2, AT + 5 + 7 * (depth - 1) + 1));
-        parse(&depth_case(&grouped(depth)))?;
-        let Problems(errors) = parse(&depth_case(&grouped(depth + 1)))
-            .err()
-            .ok_or("past the limit")?;
-        let [error] = errors.as_slice() else {
-            return Err(format!("expected one error, got {errors:?}").into());
-        };
-        assert!(
-            matches!(error.kind, ErrorKind::TooManyParentheses(limit) if limit == depth),
-            "{error}"
-        );
-        assert_eq!(error.place, place(2, AT + depth + 1));
-    }
-    assert_eq!(Settings::default().depth.levels(), DEEPEST);
-    let groups = vec!["(this)"; DEEPEST + 1].join(" | ");
+    one(&depth_case(&chain(MAX_REWRITE_DEPTH)))?;
+    let error = only(&depth_case(&chain(MAX_REWRITE_DEPTH + 1)))?;
+    assert!(
+        matches!(error.kind, ErrorKind::Namespace(NamespaceError::TooDeep)),
+        "{error}"
+    );
+    assert_eq!(
+        error.place,
+        place(2, AT + 5 + 7 * (MAX_REWRITE_DEPTH - 1) + 1)
+    );
+    one(&depth_case(&grouped(MAX_REWRITE_DEPTH)))?;
+    let error = only(&depth_case(&grouped(MAX_REWRITE_DEPTH + 1)))?;
+    assert!(
+        matches!(error.kind, ErrorKind::TooManyParentheses),
+        "{error}"
+    );
+    assert_eq!(
+        error.kind.to_string(),
+        "parentheses nest more than 100 deep"
+    );
+    assert_eq!(error.place, place(2, AT + MAX_REWRITE_DEPTH + 1));
+    assert_eq!(MAX_REWRITE_DEPTH, 100);
+    let groups = vec!["(this)"; MAX_REWRITE_DEPTH + 1].join(" | ");
     one(&depth_case(&groups))?;
-    let wide = vec!["this"; 10 * DEEPEST].join(" | ");
+    let wide = vec!["this"; 10 * MAX_REWRITE_DEPTH].join(" | ");
     one(&depth_case(&wide))?;
     Ok(())
 }
@@ -2323,20 +2263,13 @@ fn the_depth_limit_counts_every_kind_of_level() -> TestResult {
         }
         rewrite
     };
-    one(&depth_case(&nested(DEEPEST)))?;
-    let error = only(&depth_case(&nested(DEEPEST + 1)))?;
+    one(&depth_case(&nested(MAX_REWRITE_DEPTH)))?;
+    let error = only(&depth_case(&nested(MAX_REWRITE_DEPTH + 1)))?;
     assert!(
-        matches!(error.kind, ErrorKind::Namespace(NamespaceError::TooDeep(_))),
+        matches!(error.kind, ErrorKind::Namespace(NamespaceError::TooDeep)),
         "{error}"
     );
     assert_eq!(error.place, place(2, "  r<@identity>: this |".len()));
-    let shallow = Settings {
-        depth: depth_of(DEEPEST - 10)?,
-        ..Settings::default()
-    };
-    let past_shallow = depth_case(&nested(DEEPEST - 8));
-    assert!(tdl::parse_with(&past_shallow, shallow).is_err());
-    one(&past_shallow)?;
     Ok(())
 }
 
@@ -2693,12 +2626,12 @@ fn the_printer_prints_references_it_doesnt_check() -> TestResult {
 }
 
 #[test]
-fn the_printer_prints_a_rewrite_past_the_depth_limit() -> TestResult {
-    let at_limit = parsed(&depth_case(&chain(DEEPEST)))?;
+fn the_printer_prints_a_rewrite_at_the_depth_limit() -> TestResult {
+    let at_limit = parsed(&depth_case(&chain(MAX_REWRITE_DEPTH)))?;
     let printed = print(&at_limit);
     assert!(same(&parsed(&printed)?, &at_limit));
     let mut right = This;
-    for _ in 1..DEEPEST {
+    for _ in 1..MAX_REWRITE_DEPTH {
         right = exclusion(This, right);
     }
     let documents = vec![NamespaceDocument {
@@ -2706,14 +2639,8 @@ fn the_printer_prints_a_rewrite_past_the_depth_limit() -> TestResult {
         relations: Namespace::new(vec![(relation("r"), right, vec![Constraint::Identity])])?,
     }];
     let printed = print(&documents);
-    assert_eq!(printed, right_grouped(DEEPEST));
+    assert_eq!(printed, right_grouped(MAX_REWRITE_DEPTH));
     assert!(same(&parsed(&printed)?, &documents));
-    let shallow = Settings {
-        depth: depth_of(DEEPEST / 2)?,
-        ..Settings::default()
-    };
-    assert!(tdl::parse_with(&printed, shallow).is_err());
-    assert!(tdl::parse_with(&print(&at_limit), shallow).is_err());
     Ok(())
 }
 
@@ -2755,7 +2682,7 @@ fn small(at: usize) -> BoxedStrategy<Rewrite<RelationName>> {
 }
 
 fn deep(at: usize) -> BoxedStrategy<Rewrite<RelationName>> {
-    let levels = prop_oneof![Just(DEEPEST - 1), 0..DEEPEST];
+    let levels = prop_oneof![Just(MAX_REWRITE_DEPTH - 1), 0..MAX_REWRITE_DEPTH];
     (leaf(at), levels)
         .prop_flat_map(move |(first, levels)| {
             vec((0..5u8, leaf(at)), levels).prop_map(move |spine| {
@@ -2984,23 +2911,23 @@ fn a_long_chain_of_operators_is_refused_without_a_crash() -> TestResult {
     let error = only(&text)?;
     assert!(start.elapsed() < LINEAR_TIME_BOUND);
     assert!(
-        matches!(error.kind, ErrorKind::Namespace(NamespaceError::TooDeep(_))),
+        matches!(error.kind, ErrorKind::Namespace(NamespaceError::TooDeep)),
         "{error}"
     );
-    assert_eq!(error.place, place(3, 5 + 2 * DEEPEST));
+    assert_eq!(error.place, place(3, 5 + 2 * MAX_REWRITE_DEPTH));
     let groups = 1_000_000;
     let error = only(&format!(
         "namespace: t\n  a<@identity>: {}",
         grouped(groups)
     ))?;
     assert!(
-        matches!(error.kind, ErrorKind::TooManyParentheses(_)),
+        matches!(error.kind, ErrorKind::TooManyParentheses),
         "{error}"
     );
     let opens = "(".repeat(LARGE - 100);
     let error = only(&format!("namespace: t\n  a<@identity>: {opens}"))?;
     assert!(
-        matches!(error.kind, ErrorKind::TooManyParentheses(_)),
+        matches!(error.kind, ErrorKind::TooManyParentheses),
         "{error}"
     );
     Ok(())

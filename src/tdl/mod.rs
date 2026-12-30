@@ -10,8 +10,8 @@ use thiserror::Error;
 
 use crate::{
     name::{MAX_QUOTE_BYTES, NameError, NamespaceName, RelationName, quote},
-    namespace::{Constraint, IDENTITY, Namespace, Problem, RewriteDepth},
-    problems::Problems,
+    namespace::{Constraint, IDENTITY, Namespace, Problem},
+    problems::{MAX_ERRORS, Problems},
     rewrite::Rewrite,
 };
 pub use print::print;
@@ -19,28 +19,11 @@ pub use rewrite::{ErrorKind, Place};
 
 use rewrite::{Cursor, Failure, Lexeme, Parser, Token, lex, syntax};
 
-pub const DEFAULT_MAX_ERRORS: usize = 50;
-
 pub const OUTSIDE: &str = "..";
 
 pub type Named = Namespace<RelationName, NamespaceName>;
 
 pub type NamedConstraint = Constraint<NamespaceName, RelationName>;
-
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub struct Settings {
-    pub depth: RewriteDepth,
-    pub errors: usize,
-}
-
-impl Default for Settings {
-    fn default() -> Self {
-        Self {
-            depth: RewriteDepth::default(),
-            errors: DEFAULT_MAX_ERRORS,
-        }
-    }
-}
 
 #[derive(Debug)]
 pub struct NamespaceDocument {
@@ -173,19 +156,13 @@ const AFTER_CONSTRAINT: &str = "',' or '>'";
 const AFTER_CONSTRAINTS: &str = "':', a relation, 'namespace:', 'theory:' or the end";
 
 pub fn parse(text: &str) -> Result<Parsed, Refusal> {
-    parse_with(text, Settings::default())
-}
-
-pub fn parse_with(text: &str, settings: Settings) -> Result<Parsed, Refusal> {
     if text.starts_with('\u{feff}') {
         return Err(Problems(vec![unplaced(ErrorKind::ByteOrderMark)]));
     }
-    let (lexemes, refused) = lex(text, settings.errors);
+    let (lexemes, refused) = lex(text);
     let mut reader = Reader {
         text,
         cursor: Cursor::new(&lexemes, 0, lexemes.len()),
-        depth: settings.depth,
-        cap: settings.errors,
         errors: Vec::new(),
         warnings: Vec::new(),
         opened_theories: HashSet::new(),
@@ -290,8 +267,6 @@ impl Theory {
 struct Reader<'l, 'a> {
     text: &'a str,
     cursor: Cursor<'l, 'a>,
-    depth: RewriteDepth,
-    cap: usize,
     errors: Vec<TdlError>,
     warnings: Vec<Warning>,
     opened_theories: HashSet<NamespaceName>,
@@ -347,17 +322,14 @@ impl<'a> Reader<'_, 'a> {
         relation: Option<&str>,
         (place, kind): Failure,
     ) {
-        let error = TdlError {
+        self.errors.push(TdlError {
             namespace: namespace
                 .filter(|_| !self.nameless)
                 .map(|name| quote(name.as_str())),
             relation: relation.map(quote),
             place,
             kind,
-        };
-        let at = self.errors.partition_point(|held| held.place <= place);
-        self.errors.insert(at, error);
-        self.errors.truncate(self.cap.saturating_add(1));
+        });
     }
 
     fn at_greater(&self) -> bool {
@@ -431,7 +403,7 @@ impl<'a> Reader<'_, 'a> {
         let mut seen = HashSet::new();
         let mut seen_in_section = HashSet::new();
         for _ in 0..self.cursor.lexemes.len() {
-            if self.errors.len() > self.cap {
+            if self.errors.len() > MAX_ERRORS {
                 break;
             }
             if self.at_keyword("theory") {
@@ -581,7 +553,7 @@ impl<'a> Reader<'_, 'a> {
             written_at.push((written, lexeme.place));
             relations.push((name, rewrite, constraints));
         }
-        match Namespace::with_own_references(relations, self.depth, namespace) {
+        match Namespace::with_own_references(relations, namespace) {
             Ok(relations) => Some(relations),
             Err(problems) => {
                 for Problem { at, error } in problems {
@@ -663,15 +635,10 @@ impl<'a> Reader<'_, 'a> {
     ) -> Option<Rewrite<RelationName>> {
         let start = self.cursor.at;
         self.recover();
-        Parser::within(
-            self.cursor.lexemes,
-            start,
-            self.cursor.at,
-            self.depth.levels(),
-        )
-        .parse()
-        .map_err(|failure| self.push(Some(namespace), Some(name.as_str()), failure))
-        .ok()
+        Parser::within(self.cursor.lexemes, start, self.cursor.at)
+            .parse()
+            .map_err(|failure| self.push(Some(namespace), Some(name.as_str()), failure))
+            .ok()
     }
 
     fn warn(&mut self, namespace: Option<&NamespaceName>, place: Place, kind: WarningKind) {
@@ -706,7 +673,6 @@ impl<'a> Reader<'_, 'a> {
                 ..unplaced(kind)
             }
         }));
-        self.errors.sort_by_key(|error| error.place);
     }
 
     fn finish(&mut self) -> Option<Vec<TdlError>> {
@@ -714,9 +680,10 @@ impl<'a> Reader<'_, 'a> {
             return None;
         }
         let mut errors = std::mem::take(&mut self.errors);
-        if errors.len() > self.cap {
-            errors.truncate(self.cap);
-            errors.push(unplaced(ErrorKind::TooManyErrors(self.cap)));
+        errors.sort_by_key(|error| error.place);
+        if errors.len() > MAX_ERRORS {
+            errors.truncate(MAX_ERRORS);
+            errors.push(unplaced(ErrorKind::TooManyErrors));
         }
         Some(errors)
     }

@@ -3,6 +3,8 @@ use std::{
     fmt::{self, Debug, Display},
 };
 
+pub const MAX_ERRORS: usize = 50;
+
 #[derive(Debug, PartialEq, Eq)]
 pub struct Problems<E>(pub Vec<E>);
 

@@ -221,8 +221,8 @@ A warning marks something legal that probably isn't what the author meant. It ne
 
 ## Limits
 
-- Rewrite depth: a parser setting, 100 by default and at most 100.
-- Errors: a parser setting, 50 by default.
+- Rewrite depth: at most 100.
+- Errors: at most 50.
 - A full namespace name: 256 bytes.
 - A relation name: 64 bytes.
 
@@ -316,20 +316,20 @@ The parser takes untrusted input in a security system, so its tests cover hostil
 
 #### Errors
 
-1. Errors come in document order and stop at the cap.
+1. Errors come in document order and stop at 50.
 2. Lines and columns are right after multibyte characters and wrapped rewrites, and each error names its namespace, except one for a character in a comment.
 3. Quotes are bounded and escaped.
 4. A bad constraint reports one error, without reading a later constraint as a relation.
 
 #### Limits
 
-1. Each limit at its value and one past it, including the depth limit for levels and for parentheses, a setting other than the default, and a 256-byte dotted name.
+1. Each limit at its value and one past it, including the depth limit for levels and for parentheses, and a 256-byte dotted name.
 
 #### Printing
 
 1. The canonical form, `: this` left out, sorted constraints, and only needed parentheses.
 2. Undotted namespaces print first with no `theory:` line, then each theory once, sorted, with its namespaces under it and the prefix taken off.
-3. The printer prints whatever it's given without refusing: an empty set, a namespace given twice, a rewrite past the depth a parser is set to, and a document past 2 MiB.
+3. The printer prints whatever it's given without refusing: an empty set, a namespace given twice, and a document past 2 MiB.
 
 #### Round trips
 

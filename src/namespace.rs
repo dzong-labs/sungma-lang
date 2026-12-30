@@ -3,42 +3,26 @@ use std::{
     collections::{HashMap, HashSet, VecDeque, hash_map::Entry},
     fmt::{self, Display},
     hash::Hash,
-    num::NonZeroUsize,
     ops::ControlFlow,
     sync::Arc,
 };
 
 use thiserror::Error;
 
-use crate::{name::quote, problems::Problems, rewrite::Rewrite};
+use crate::{
+    name::quote,
+    problems::{MAX_ERRORS, Problems},
+    rewrite::Rewrite,
+};
 
-#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
-pub struct RewriteDepth(usize);
-
-impl RewriteDepth {
-    pub const MAX: Self = Self(100);
-
-    pub fn new(levels: usize) -> Option<Self> {
-        (levels <= Self::MAX.0).then_some(Self(levels))
-    }
-
-    pub const fn levels(self) -> usize {
-        self.0
-    }
-}
-
-impl Default for RewriteDepth {
-    fn default() -> Self {
-        Self::MAX
-    }
-}
+pub const MAX_REWRITE_DEPTH: usize = 100;
 
 pub const IDENTITY: &str = "@identity";
 
 #[derive(Debug, Error, PartialEq, Eq)]
 pub enum NamespaceError {
-    #[error("a rewrite tree deeper than {0} levels is refused")]
-    TooDeep(usize),
+    #[error("a rewrite tree deeper than {MAX_REWRITE_DEPTH} levels is refused")]
+    TooDeep,
     #[error("relation '{0}' is declared more than once")]
     DuplicateRelation(String),
     #[error("relation '{relation}' references '{target}', which the namespace doesn't declare")]
@@ -73,8 +57,8 @@ pub enum NamespaceError {
     RelationsMappedAlike(String),
     #[error("two namespaces are mapped to '{0}'")]
     NamespacesMappedAlike(String),
-    #[error("more than {0} problems, the rest not listed")]
-    TooManyProblems(usize),
+    #[error("more than {MAX_ERRORS} problems, the rest not listed")]
+    TooManyProblems,
 }
 
 #[derive(Debug, Error, PartialEq, Eq)]
@@ -147,15 +131,13 @@ where
     N: Eq + Hash + Clone + Display,
 {
     pub fn new(relations: Vec<Declared<R, N>>) -> Result<Self, Problems<Problem>> {
-        Self::with_depth(relations, RewriteDepth::default())
-    }
-
-    pub fn with_depth(
-        relations: Vec<Declared<R, N>>,
-        depth: RewriteDepth,
-    ) -> Result<Self, Problems<Problem>> {
         let index = first_declarations(&relations);
-        let problems = problems(&relations, &index, depth.levels());
+        let mut problems = problems(&relations, &index);
+        if let Some(&Problem { at, .. }) = problems.get(MAX_ERRORS) {
+            problems.truncate(MAX_ERRORS);
+            let error = NamespaceError::TooManyProblems;
+            problems.push(Problem { at, error });
+        }
         if !problems.is_empty() {
             return Err(Problems(problems));
         }
@@ -164,14 +146,12 @@ where
 
     pub(crate) fn with_own_references(
         relations: Vec<Declared<R, N>>,
-        depth: RewriteDepth,
         own: &N,
     ) -> Result<Self, Vec<Problem>> {
         let index = first_declarations(&relations);
-        let mut found = problems(&relations, &index, depth.levels());
+        let mut found = problems(&relations, &index);
         let namespace = Self::assembled(relations, index);
-        found.extend(namespace.own_references(own));
-        found.sort_by_key(|problem| problem.at);
+        found.extend(namespace.references(own, |_, _| None));
         if found.is_empty() {
             Ok(namespace)
         } else {
@@ -300,12 +280,7 @@ where
         Ok(Namespace { relations, index })
     }
 
-    pub fn references(
-        &self,
-        own: &N,
-        declares: impl Fn(&N, &R) -> Option<bool>,
-        max_problems: NonZeroUsize,
-    ) -> Vec<Problem> {
+    pub fn references(&self, own: &N, declares: impl Fn(&N, &R) -> Option<bool>) -> Vec<Problem> {
         let undeclared = |namespace: &N, relation: &R| {
             if namespace == own {
                 !self.index.contains_key(relation)
@@ -337,7 +312,7 @@ where
                         relation: name.clone(),
                         constraint: quote(&constraint.to_string()),
                     };
-                    if push_within(&mut problems, max_problems, at, error).is_break() {
+                    if push_within(&mut problems, at, error).is_break() {
                         return problems;
                     }
                 }
@@ -352,7 +327,7 @@ where
                         namespace: own_name.clone(),
                         computed: quote(&computed.to_string()),
                     };
-                    if push_within(&mut problems, max_problems, at, error).is_break() {
+                    if push_within(&mut problems, at, error).is_break() {
                         return problems;
                     }
                 }
@@ -360,20 +335,11 @@ where
         }
         problems
     }
-
-    pub fn own_references(&self, own: &N) -> Vec<Problem> {
-        self.references(own, |_, _| None, NonZeroUsize::MAX)
-    }
 }
 
-fn push_within(
-    problems: &mut Vec<Problem>,
-    max_problems: NonZeroUsize,
-    at: usize,
-    error: NamespaceError,
-) -> ControlFlow<()> {
-    if problems.len() == max_problems.get() {
-        let error = NamespaceError::TooManyProblems(max_problems.get());
+fn push_within(problems: &mut Vec<Problem>, at: usize, error: NamespaceError) -> ControlFlow<()> {
+    if problems.len() == MAX_ERRORS {
+        let error = NamespaceError::TooManyProblems;
         problems.push(Problem { at, error });
         return ControlFlow::Break(());
     }
@@ -420,7 +386,6 @@ where
 fn problems<R: Eq + Hash + Display, N: Eq + Hash + Display>(
     relations: &[Declared<R, N>],
     first_declarations: &HashMap<R, usize>,
-    depth: usize,
 ) -> Vec<Problem> {
     let mut problems = Vec::new();
     let mut problem = |at, error| problems.push(Problem { at, error });
@@ -440,7 +405,7 @@ fn problems<R: Eq + Hash + Display, N: Eq + Hash + Display>(
             };
             problem(at, error);
         }
-        if let Err(error) = check_depth(rewrite, 1, depth) {
+        if let Err(error) = check_depth(rewrite, 1) {
             problem(at, error);
             continue;
         }
@@ -503,18 +468,18 @@ fn repeated<N: Eq + Hash, R: Eq + Hash>(
         .filter(move |constraint| !seen.insert(*constraint) && twice.insert(*constraint))
 }
 
-fn check_depth<R>(rewrite: &Rewrite<R>, level: usize, depth: usize) -> Result<(), NamespaceError> {
-    if level > depth {
-        return Err(NamespaceError::TooDeep(depth));
+fn check_depth<R>(rewrite: &Rewrite<R>, level: usize) -> Result<(), NamespaceError> {
+    if level > MAX_REWRITE_DEPTH {
+        return Err(NamespaceError::TooDeep);
     }
     match rewrite {
         Rewrite::This | Rewrite::Computed(_) | Rewrite::FactTo { .. } => Ok(()),
         Rewrite::Union(operands) | Rewrite::Intersection(operands) => operands
             .iter()
-            .try_for_each(|operand| check_depth(operand, level + 1, depth)),
+            .try_for_each(|operand| check_depth(operand, level + 1)),
         Rewrite::Exclusion(base, excluded) => {
-            check_depth(base, level + 1, depth)?;
-            check_depth(excluded, level + 1, depth)
+            check_depth(base, level + 1)?;
+            check_depth(excluded, level + 1)
         }
     }
 }
@@ -725,9 +690,9 @@ mod tests {
         let namespace = Namespace::new(vec![(0, This, vec![Constraint::Resource("a")])])?;
         let mapped = namespace.try_map(
             |relation| Ok(*relation),
-            |_| Err::<i32, _>(NamespaceError::TooDeep(1)),
+            |_| Err::<i32, _>(NamespaceError::TooDeep),
         );
-        assert_eq!(mapped.err().ok_or("mapped")?, NamespaceError::TooDeep(1));
+        assert_eq!(mapped.err().ok_or("mapped")?, NamespaceError::TooDeep);
         Ok(())
     }
 }
