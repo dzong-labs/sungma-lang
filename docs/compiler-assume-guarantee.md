@@ -60,7 +60,7 @@ CA3. **An opcode keeps its meaning.** The format never gives a number another me
 
 CA4. **Enough memory.** There is room for the list, its bytes and the compiler's working space, and their lengths fit the machine's own integers. Without it the compiler stops, and gives no list. Trusted.
 
-CA5. **The tree is the author's.** It is the rewrite as written, with each name replaced by its id and nothing else changed. Facts, relations and questions use the same ids. Trusted.
+CA5. **The tree is the author's.** It is the rewrite as written, with each name replaced by its id and nothing else changed. [PG10](parser-assume-guarantee.md#guarantees) gives this for a namespace mapped from names to ids. Facts, relations and questions use the same ids. Trusted.
 
 CG2 needs CA1, CA2 and CA5 only for what it says about names. The rest hold for any ids at all. Whoever interns the names answers for CA1 and CA2, and whoever puts the ids in the tree answers for CA5. The compiler can't see any of the three fail.
 

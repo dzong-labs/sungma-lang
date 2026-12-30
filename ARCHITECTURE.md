@@ -1,6 +1,6 @@
 # Architecture
 
-How Sungma-lang's parts fit together. The [README](README.md) says what Sungma-lang does, and [ROADMAP.md](ROADMAP.md) what comes next.
+How Sungma-lang's parts fit together. The [README](README.md) says what Sungma-lang does, and [ROADMAP.md](ROADMAP.md) what comes next. [The threat model](docs/notes/threat-model.md) says what each input may control.
 
 ## Parts
 
