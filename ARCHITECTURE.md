@@ -7,7 +7,7 @@ How Sungma-lang's parts fit together. The [README](README.md) says what Sungma-l
 Each part has one job, and depends only on those above it.
 
 - `name`: the names of namespaces and relations, checked as they're parsed, and text as an error quotes it.
-- `non_empty` and `problems`: a list with at least one item, and every problem with a document.
+- `non_empty` and `problems`: a list with at least one item, every problem with a document, and the most errors reported.
 - `rewrite`: the tree a relation's rewrite is.
 - `namespace`: a namespace's relations, rewrites and constraints, checked whole when it's built. It knows no other namespace, so it answers what it refers to and leaves resolving that to the caller.
 - `identifiers`: maps a namespace in names to one in ids, with ids from a lookup the caller injects.
@@ -31,13 +31,13 @@ Rewrites and namespaces are generic over how relations and namespaces are named,
 - A namespace may declare no relations. Its resources are then only subjects of facts in other namespaces, as a `user` type is in other ReBAC models.
 - Checking is linear in the size of a namespace, taking hashing as constant, plus `p log p` to sort `p` problems, since namespaces are untrusted input. Each rewrite is walked a fixed number of times, and a cycle's shortest path is searched for only within its own strongly connected component.
 - The depth check stops at the limit and the cycle search keeps its own stack, so neither overflows the call stack on a deeper tree or a long chain. Cloning, comparing, mapping or listing the names of a tree recurses to its full depth. Dropping one keeps a stack of its own, so a tree built in code and refused for its depth can't overflow the call stack.
-- A depth limit is a `RewriteDepth`, which is at most 100, so no namespace holds a deeper tree. In a debug build, parsing or mapping a namespace at the limit fits a 2 MiB thread stack.
+- The depth limit is 100, so no namespace holds a deeper tree. In a debug build, parsing or mapping a namespace at the limit fits a 2 MiB thread stack.
 - Mapping a namespace swaps its names for ids, or ids for names. Each distinct name is asked for once, so every reference gets the same answer and none is left dangling. Each rewrite keeps its shape. A mapping is refused if it maps two relations to one, or two namespaces to one. That could declare a relation or a constraint twice, or merge two namespaces. This covers relations named only in a constraint or a fact-to-subjectset.
 - `references` answers for a namespace's references to itself. It asks the caller whether another namespace declares a relation a subjectset constraint names, and leaves a namespace the caller doesn't know to be checked elsewhere.
 - A factset whose constraints name the namespace itself needs the computed subjectset declared there. A computed subjectset is never looked for in another namespace.
-- `references` stops at the number of problems the caller sets, which keeps a refusal short. There can be one for each constraint and each computed subjectset written. The number is at least one. A list cut short holds that many problems and then `TooManyProblems`, at the relation of the first one left out.
-- `own_references` is `references` when the caller knows no other namespace.
-- The parser runs `own_references` whether or not the other checks pass, so one failed check can't hide another. A factset declared twice is read from its first declaration, and each of these problems is reported once for a relation name.
+- `references` stops at 50 problems, which keeps a refusal short. There can be one for each constraint and each computed subjectset written. A list cut short holds 50 problems and then `TooManyProblems`, at the relation of the first one left out.
+- `Namespace::new` cuts its list short in the same way, with `TooManyProblems` at the relation of the 51st problem.
+- The parser runs `references`, knowing no other namespace, whether or not the other checks pass, so one failed check can't hide another. A factset declared twice is read from its first declaration, and each of these problems is reported once for a relation name.
 
 ## Ids
 
@@ -58,13 +58,13 @@ Rewrites and namespaces are generic over how relations and namespaces are named,
 
 - Parsing is linear in the length of a document: one pass lexes it, one parses it, and each namespace gets the linear checks.
 - A character no token starts with joins the name it's written against, so a malformed name is refused whole.
-- The lexer skips comments, and notes each character a comment may not hold, up to one more than the cap. Those errors join the others only after reading. Reading stops once there are more errors than the cap, so added sooner, they could hide an earlier error. They name no namespace.
+- The lexer skips comments, and notes each character a comment may not hold, up to 51 of them. Those errors join the others only after reading. Reading stops once there are more than 50 errors, so added sooner, they could hide an earlier error. They name no namespace.
 - A rewrite is parsed from its own relation's lexemes only, so the next relation reads as the end.
 - The depth limit is held while the tree is built, and parentheses are counted apart from levels, since they add no level to the tree. No rewrite, however long, builds a deeper tree or recurses deeper than the limit.
 - A constraint list is closed when a `>` comes before the next `<`, header or end. A closed list holds no relation, so a name followed by `:` in it is a bad constraint. In a list left open, such a name starts the next relation. A `<` inside a list leaves it open, so `o<group<member>>` reads `group` as a relation. Each list's look ahead stops at the next `<`, so it stays linear.
 - Errors in a namespace with no full name, for want of its own name or its theory's, name no namespace. Under a theory with no name, a constraint written with `..` keeps the `..` in its name, so it never equals a name written without it. Under a theory with no usable name, two namespaces are the same only within one section.
 - A relation that fails is still declared, with constraints that agree with its rewrite, so the namespace reports nothing more about it.
-- A namespace's checks run after its syntax errors, so errors are put in document order as they arrive. One more than the cap is held, to show it was passed, and reading stops at the next header.
+- A namespace's checks run after its syntax errors, so errors are sorted by place once, at the end, and then cut to 50. Errors at the same place keep the order they were found in. All of one namespace's errors are held until then, and reading stops at the next header.
 - Under a theory whose name failed, names are checked as written and kept unchecked. The document is refused, so they never leave the parser. Only as much of the failed name is kept as a quote can show, since it's copied before every name under it.
 - `parse_one` reads a document of one namespace and leaves out its warnings. A caller that wants them uses `parse`.
 - The parser has no size limit. Limiting a request's size is the edge's job, and a stored version is read back whatever its size.

@@ -1,15 +1,11 @@
-use std::num::NonZeroUsize;
-
 use sungma_lang::{
     name::{NamespaceName, RelationName, quote},
-    namespace::{Constraint, Declared, Namespace, NamespaceError, Problem, RewriteDepth},
+    namespace::{Constraint, Declared, MAX_REWRITE_DEPTH, Namespace, NamespaceError, Problem},
     nonempty,
-    problems::Problems,
+    problems::{MAX_ERRORS, Problems},
     rewrite::Rewrite::{self, Computed, Exclusion, This, Union},
     tdl::{ErrorKind, Refusal, parse},
 };
-
-const DEEPEST: usize = RewriteDepth::MAX.levels();
 
 type TestResult<T = ()> = Result<T, Box<dyn std::error::Error + Send + Sync>>;
 
@@ -160,38 +156,35 @@ fn declare(rewrite: Rewrite<&'static str>) -> Result<(), Vec<NamespaceError>> {
 
 #[test]
 fn a_rewrite_tree_may_be_as_deep_as_the_limit() {
-    assert_eq!(declare(nested(DEEPEST)), Ok(()));
+    assert_eq!(declare(nested(MAX_REWRITE_DEPTH)), Ok(()));
 }
 
 #[test]
 fn a_deeper_rewrite_tree_is_refused() {
     assert_eq!(
-        declare(nested(DEEPEST + 1)),
-        Err(vec![NamespaceError::TooDeep(DEEPEST)])
+        declare(nested(MAX_REWRITE_DEPTH + 1)),
+        Err(vec![NamespaceError::TooDeep])
     );
     assert_eq!(
-        NamespaceError::TooDeep(DEEPEST).to_string(),
+        NamespaceError::TooDeep.to_string(),
         "a rewrite tree deeper than 100 levels is refused"
     );
 }
 
 #[test]
 fn a_deeper_exclusion_base_is_refused() {
-    let base = nested_in(DEEPEST + 1, |rewrite| {
+    let base = nested_in(MAX_REWRITE_DEPTH + 1, |rewrite| {
         Exclusion(Box::new(rewrite), Box::new(This))
     });
-    assert_eq!(declare(base), Err(vec![NamespaceError::TooDeep(DEEPEST)]));
+    assert_eq!(declare(base), Err(vec![NamespaceError::TooDeep]));
 }
 
 #[test]
 fn a_deeper_excluded_operand_is_refused() {
-    let excluded = nested_in(DEEPEST + 1, |rewrite| {
+    let excluded = nested_in(MAX_REWRITE_DEPTH + 1, |rewrite| {
         Exclusion(Box::new(This), Box::new(rewrite))
     });
-    assert_eq!(
-        declare(excluded),
-        Err(vec![NamespaceError::TooDeep(DEEPEST)])
-    );
+    assert_eq!(declare(excluded), Err(vec![NamespaceError::TooDeep]));
 }
 
 #[test]
@@ -471,7 +464,7 @@ fn references_ask_the_caller_about_other_namespaces() -> TestResult {
         "group" => Some(*relation == "owner"),
         _ => None,
     };
-    let problems = namespace.references(&"file", known, NonZeroUsize::MAX);
+    let problems = namespace.references(&"file", known);
     let errors: Vec<_> = problems
         .iter()
         .map(|problem| (problem.at, &problem.error))
@@ -487,7 +480,7 @@ fn references_ask_the_caller_about_other_namespaces() -> TestResult {
         ),]
     );
     let none = |_: &&str, _: &&str| Some(false);
-    let problems = namespace.references(&"file", none, NonZeroUsize::MAX);
+    let problems = namespace.references(&"file", none);
     let errors: Vec<_> = problems
         .iter()
         .map(|problem| problem.error.to_string())
@@ -498,19 +491,13 @@ fn references_ask_the_caller_about_other_namespaces() -> TestResult {
             "relation 'member' has constraint 'group#member', whose namespace doesn't declare its relation",
         ]
     );
-    let first = namespace.references(&"file", none, NonZeroUsize::MIN);
-    assert_eq!(first.first(), problems.first());
     let all = |_: &&str, _: &&str| Some(true);
-    assert!(
-        namespace
-            .references(&"file", all, NonZeroUsize::MAX)
-            .is_empty()
-    );
+    assert!(namespace.references(&"file", all).is_empty());
     Ok(())
 }
 
 #[test]
-fn own_references_are_those_left_when_no_other_namespace_is_known() -> TestResult {
+fn references_to_itself_are_found_when_no_other_namespace_is_known() -> TestResult {
     let fact_to = |factset, computed| Rewrite::FactTo { factset, computed };
     let namespace = Namespace::new(vec![
         (
@@ -537,11 +524,7 @@ fn own_references_are_those_left_when_no_other_namespace_is_known() -> TestResul
         ),
         ("editor", fact_to("parent", "missing"), vec![]),
     ])?;
-    let problems = namespace.own_references(&"file");
-    assert_eq!(
-        problems,
-        namespace.references(&"file", |_, _| None, NonZeroUsize::MAX)
-    );
+    let problems = namespace.references(&"file", |_, _| None);
     let found: Vec<_> = problems
         .iter()
         .map(|problem| problem.error.to_string())
@@ -637,48 +620,6 @@ fn many_constraints_built_in_code_are_checked() -> TestResult {
         }]
     );
     Ok(())
-}
-
-fn depth_of(levels: usize) -> TestResult<RewriteDepth> {
-    RewriteDepth::new(levels).ok_or_else(|| format!("{levels} is past the upper limit").into())
-}
-
-#[test]
-fn a_depth_other_than_the_default_holds() -> TestResult {
-    let deep = |levels| vec![("deep", nested(levels), vec![Constraint::Identity])];
-    for levels in [3, DEEPEST / 2] {
-        let depth = depth_of(levels)?;
-        assert!(Namespace::<_, &str>::with_depth(deep(levels), depth).is_ok());
-        let Problems(problems) = Namespace::<_, &str>::with_depth(deep(levels + 1), depth)
-            .err()
-            .ok_or("built")?;
-        let [problem] = problems.as_slice() else {
-            return Err("expected a problem".into());
-        };
-        assert_eq!(problem.error, NamespaceError::TooDeep(levels));
-        assert_eq!(
-            problem.error.to_string(),
-            format!("a rewrite tree deeper than {levels} levels is refused")
-        );
-    }
-    Ok(())
-}
-
-#[test]
-fn a_depth_setting_past_the_upper_limit_cannot_be_made() {
-    let max = RewriteDepth::MAX.levels();
-    assert_eq!(max, 100);
-    assert_eq!(RewriteDepth::default(), RewriteDepth::MAX);
-    assert_eq!(RewriteDepth::new(max), Some(RewriteDepth::MAX));
-    for levels in [0, 7, max - 1] {
-        assert_eq!(
-            RewriteDepth::new(levels).map(RewriteDepth::levels),
-            Some(levels)
-        );
-    }
-    for levels in [max + 1, 1_000_000, usize::MAX] {
-        assert_eq!(RewriteDepth::new(levels), None);
-    }
 }
 
 #[test]
@@ -782,50 +723,73 @@ fn mapping_two_relations_named_only_elsewhere_alike_is_refused() -> TestResult {
 }
 
 #[test]
-fn a_limit_of_problems_says_when_the_list_is_cut_short() -> TestResult {
-    let undeclared = |name| Constraint::Subjectset("group", name);
-    let namespace = Namespace::new(vec![
-        (
-            "member",
-            This,
-            vec![undeclared("a"), Constraint::Resource("file")],
-        ),
-        ("admin", This, vec![undeclared("b")]),
-        (
-            "viewer",
-            Rewrite::FactTo {
-                factset: "member",
-                computed: "c",
-            },
-            vec![],
-        ),
-    ])?;
-    let none = |_: &&str, _: &&str| Some(false);
-    let limit = |max| NonZeroUsize::new(max).ok_or("a limit of none");
-    let all = namespace.references(&"file", none, limit(3)?);
-    assert_eq!(all.len(), 3);
-    assert_eq!(all, namespace.references(&"file", none, NonZeroUsize::MAX));
-    for max in [1, 2] {
-        let cut = namespace.references(&"file", none, limit(max)?);
-        let Some((last, listed)) = cut.split_last() else {
-            return Err("no problems".into());
+fn references_past_the_limit_say_the_list_is_cut_short() -> TestResult {
+    let none = |_: &&str, _: &u32| Some(false);
+    for (constraints, cut_at) in [(49, None), (50, Some(1)), (51, Some(0))] {
+        let mut undeclared: Vec<_> = (0..constraints)
+            .map(|i| Constraint::Subjectset("group", i))
+            .collect();
+        undeclared.push(Constraint::Resource("file"));
+        let fact_to = Rewrite::FactTo {
+            factset: 0,
+            computed: 100,
         };
-        assert_eq!(Some(listed), all.get(..max));
-        assert_eq!(
-            *last,
-            Problem {
-                at: max,
-                error: NamespaceError::TooManyProblems(max),
+        let namespace = Namespace::new(vec![(0, This, undeclared), (1, fact_to, vec![])])?;
+        let listed = namespace.references(&"file", none);
+        let all = namespace.references(&"file", |_, _| None);
+        assert_eq!(all.len(), 1);
+        match cut_at {
+            None => assert_eq!(listed.len(), MAX_ERRORS),
+            Some(at) => {
+                assert_eq!(listed.len(), MAX_ERRORS + 1);
+                assert_eq!(
+                    listed.last(),
+                    Some(&Problem {
+                        at,
+                        error: NamespaceError::TooManyProblems,
+                    })
+                );
             }
-        );
+        }
     }
     Ok(())
 }
 
 #[test]
-fn a_very_deep_tree_built_in_code_is_refused_without_a_crash() {
-    assert_eq!(
-        declare(nested(200_000)),
-        Err(vec![NamespaceError::TooDeep(DEEPEST)])
+fn a_namespace_built_with_problems_past_the_limit_says_the_list_is_cut_short() -> TestResult {
+    let built = |relations| {
+        let declared = (0..relations).map(|i| (i, This, Vec::<Constraint<&str, _>>::new()));
+        Namespace::new(declared.collect())
+            .err()
+            .map(|Problems(problems)| problems)
+            .ok_or("built")
+    };
+    let all = built(MAX_ERRORS)?;
+    assert_eq!(all.len(), MAX_ERRORS);
+    assert!(
+        all.iter()
+            .all(|problem| problem.error != NamespaceError::TooManyProblems)
     );
+    let cut = built(MAX_ERRORS + 1)?;
+    assert_eq!(cut.get(..MAX_ERRORS), Some(all.as_slice()));
+    assert_eq!(
+        cut.get(MAX_ERRORS..),
+        Some(
+            [Problem {
+                at: MAX_ERRORS,
+                error: NamespaceError::TooManyProblems,
+            }]
+            .as_slice()
+        )
+    );
+    assert_eq!(
+        NamespaceError::TooManyProblems.to_string(),
+        "more than 50 problems, the rest not listed"
+    );
+    Ok(())
+}
+
+#[test]
+fn a_very_deep_tree_built_in_code_is_refused_without_a_crash() {
+    assert_eq!(declare(nested(200_000)), Err(vec![NamespaceError::TooDeep]));
 }

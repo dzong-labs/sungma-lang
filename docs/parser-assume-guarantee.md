@@ -26,8 +26,6 @@ A *namespace* is its relations, each with a rewrite and a set of constraints. Tw
 
 `print n` is the document for the namespaces `n`.
 
-Two settings change what `parse` gives: the depth limit, which is at most 100, and the number of errors it reports.
-
 ## Guarantees
 
 PG stands for parser guarantee, PA for parser assumption and PE for parser edge case. The printer's are among them.
@@ -38,23 +36,23 @@ PG2. **Read as written.** A document is accepted only if it fits the grammar and
 
 PG3. **All or nothing.** A refused document gives no namespaces, not even those that have nothing wrong with them. A warning never refuses one.
 
-PG4. **Round trip.** Accepted namespaces print as a document that parses, under the same settings, to equal namespaces.
+PG4. **Round trip.** Accepted namespaces print as a document that parses to equal namespaces.
 
 PG5. **One text.** Accepted namespaces that are equal print as the same document, whatever order they come in.
 
 PG6. **The printer never refuses.** It prints whatever it is given, at any depth and any size, namespaces that no document could declare included. Only for those the parser accepts does PG4 say what the text means.
 
-PG7. **In line with the length.** Parsing takes time and memory in line with the document's length, and printing with the size of the namespaces, apart from sorting. The parser's use of the call stack has a limit set by the depth limit, and the printer's doesn't grow with depth. The number of errors has the limit that is set. Every quote in an error or a warning has one too. An error for a cycle quotes each relation on its path, and there is at most one warning for each constraint and each header, so neither list outgrows the document.
+PG7. **In line with the length.** Parsing takes time and memory in line with the document's length, and printing with the size of the namespaces, apart from sorting. The parser's use of the call stack is limited by the depth limit, and the printer's doesn't grow with depth. The number of errors is held to the error limit, with one more that says there were more. Every quote in an error or a warning has a limit too. An error for a cycle quotes each relation on its path, and there is at most one warning for each constraint and each header, so neither list outgrows the document.
 
 PG8. **Honest errors.** An error quotes only what the document holds, with a full name completed by its theory's. It gives the line and column where there is one. Errors come in the order of the document. A quote shows control characters, and those that are invisible or reorder text, as escapes.
 
-PG9. **The same every time.** One version, under the same settings, always gives a document the same answer.
+PG9. **The same every time.** One version always gives a document the same answer.
 
 ## Assumptions
 
 PA1. **Somebody limits the length.** PG7 keeps the cost in line with the length, and the length itself has no limit here. Whoever takes a document from outside refuses one that is too long. Trusted.
 
-PA2. **Enough stack.** The thread has room for the depth limit. 2 MiB is enough for the largest one. Trusted.
+PA2. **Enough stack.** The thread has room for the depth limit. 2 MiB is enough. Trusted.
 
 PA3. **Enough memory.** Without it the process stops, and gives no namespaces. Trusted.
 
@@ -82,10 +80,10 @@ By tests and fuzzing, not by proof. Proving a parser costs far more than proving
 | PG3 | A document with one bad namespace among good ones, PE7. |
 | PG4 | Generated namespaces, deep and wide, under no theory, one and several, printed and parsed back. The random text and the fuzz target do the same with whatever is accepted. |
 | PG5 | The same runs print again and compare the text. Fixed documents show the order. |
-| PG6 | Namespaces built in code that no document could declare, a rewrite past the depth limit, and one a million deep. |
+| PG6 | Namespaces built in code that no document could declare, and a rewrite a million deep. |
 | PG7 | Documents large enough that quadratic work would show, and PE9 on a 2 MiB stack. |
 | PG8 | Each kind of error with its place and its whole message, after characters of several bytes too. PE11 and PE12. |
-| PG9 | The parser reads nothing but the text and its settings. |
+| PG9 | The parser reads nothing but the text. |
 
 The round trip doesn't show PG2. A parser and a printer that share a mistake agree with each other. That is why the trees of the forms are written by hand.
 
@@ -111,7 +109,7 @@ PE9. **Deep nesting.** A rewrite as deep as the limit is accepted, and one a lev
 
 PE10. **A long chain and a large cycle.** 100,000 relations, each computed from the next, are accepted. A large set of relations that all reach each other is refused as one cycle. Tests PG1, PG7.
 
-PE11. **More errors than the limit.** The first ones in the document are given, then one that says there were more. Tests PG7, PG8.
+PE11. **More errors than the error limit.** The first ones in the document are given, then one that says there were more. Tests PG7, PG8.
 
 PE12. **A name that would forge a log.** A malformed name that holds a line feed can't be quoted, since a line feed ends it. One that holds a U+202E or another control character is quoted with escapes, and one of 100,000 characters is cut. Tests PG8.
 

@@ -2,8 +2,9 @@ use thiserror::Error;
 
 use crate::{
     name::{NameError, RelationName, quote},
-    namespace::NamespaceError,
+    namespace::{MAX_REWRITE_DEPTH, NamespaceError},
     non_empty::NonEmpty,
+    problems::MAX_ERRORS,
     rewrite::Rewrite,
 };
 
@@ -28,12 +29,12 @@ pub enum ErrorKind {
         found: String,
         expected: &'static str,
     },
-    #[error("parentheses nest more than {0} deep")]
-    TooManyParentheses(usize),
+    #[error("parentheses nest more than {MAX_REWRITE_DEPTH} deep")]
+    TooManyParentheses,
     #[error(transparent)]
     Namespace(NamespaceError),
-    #[error("too many errors; the first {0} are reported")]
-    TooManyErrors(usize),
+    #[error("too many errors; the first {MAX_ERRORS} are reported")]
+    TooManyErrors,
     #[error("namespace '{0}' is declared twice")]
     DuplicateNamespace(String),
 }
@@ -67,8 +68,8 @@ impl ErrorKind {
                 NamespaceError::RewriteCycle { path } => {
                     path.first().is_some_and(|name| name == relation)
                 }
-                NamespaceError::TooDeep(_)
-                | NamespaceError::TooManyProblems(_)
+                NamespaceError::TooDeep
+                | NamespaceError::TooManyProblems
                 | NamespaceError::RelationsMappedAlike(_)
                 | NamespaceError::NamespacesMappedAlike(_) => false,
             },
@@ -141,7 +142,7 @@ fn ends_line(c: char, next: Option<&(usize, char)>) -> bool {
     matches!((c, next), ('\r', Some((_, '\n'))))
 }
 
-pub(crate) fn lex(text: &str, cap: usize) -> (Vec<Lexeme<'_>>, Vec<(Place, char)>) {
+pub(crate) fn lex(text: &str) -> (Vec<Lexeme<'_>>, Vec<(Place, char)>) {
     let mut lexemes = Vec::new();
     let mut refused = Vec::new();
     let mut chars = text.char_indices().peekable();
@@ -159,7 +160,9 @@ pub(crate) fn lex(text: &str, cap: usize) -> (Vec<Lexeme<'_>>, Vec<(Place, char)
             '/' if matches!(chars.peek(), Some((_, '/'))) => {
                 while let Some((_, c)) = chars.next_if(|&(_, c)| c != '\n') {
                     column += 1;
-                    if refused_in_comment(c) && !ends_line(c, chars.peek()) && refused.len() <= cap
+                    if refused_in_comment(c)
+                        && !ends_line(c, chars.peek())
+                        && refused.len() <= MAX_ERRORS
                     {
                         refused.push((Place { line, column }, c));
                     }
@@ -268,20 +271,13 @@ impl<'l, 'a> Cursor<'l, 'a> {
 pub(crate) struct Parser<'l, 'a> {
     cursor: Cursor<'l, 'a>,
     groups: usize,
-    depth: usize,
 }
 
 impl<'l, 'a> Parser<'l, 'a> {
-    pub(crate) fn within(
-        lexemes: &'l [Lexeme<'a>],
-        start: usize,
-        end: usize,
-        depth: usize,
-    ) -> Self {
+    pub(crate) fn within(lexemes: &'l [Lexeme<'a>], start: usize, end: usize) -> Self {
         Self {
             cursor: Cursor::new(lexemes, start, end),
             groups: 0,
-            depth,
         }
     }
 
@@ -294,9 +290,9 @@ impl<'l, 'a> Parser<'l, 'a> {
         Ok(rewrite)
     }
 
-    fn check_level(&self, level: usize, place: Place) -> Result<usize, Failure> {
-        if level > self.depth {
-            let kind = ErrorKind::Namespace(NamespaceError::TooDeep(self.depth));
+    fn check_level(level: usize, place: Place) -> Result<usize, Failure> {
+        if level > MAX_REWRITE_DEPTH {
+            let kind = ErrorKind::Namespace(NamespaceError::TooDeep);
             return Err((Some(place), kind));
         }
         Ok(level)
@@ -328,7 +324,7 @@ impl<'l, 'a> Parser<'l, 'a> {
             deepest = deepest.max(level);
             rest.push(next);
         }
-        let level = self.check_level(deepest + 1, place)?;
+        let level = Self::check_level(deepest + 1, place)?;
         Ok((node(NonEmpty::with_rest(first, rest)), level))
     }
 
@@ -337,7 +333,7 @@ impl<'l, 'a> Parser<'l, 'a> {
         while self.cursor.peek().token == Token::Exclusion {
             let operator = self.cursor.next();
             let (excluded, beside) = self.term()?;
-            level = self.check_level(level.max(beside) + 1, operator.place)?;
+            level = Self::check_level(level.max(beside) + 1, operator.place)?;
             base = Rewrite::Exclusion(Box::new(base), Box::new(excluded));
         }
         Ok((base, level))
@@ -351,11 +347,8 @@ impl<'l, 'a> Parser<'l, 'a> {
             Token::Open if self.peek_is_fact_to() => self.fact_to()?,
             Token::Open => {
                 self.groups += 1;
-                if self.groups > self.depth {
-                    return Err((
-                        Some(lexeme.place),
-                        ErrorKind::TooManyParentheses(self.depth),
-                    ));
+                if self.groups > MAX_REWRITE_DEPTH {
+                    return Err((Some(lexeme.place), ErrorKind::TooManyParentheses));
                 }
                 let node = self.union()?;
                 self.close()?;
@@ -364,7 +357,7 @@ impl<'l, 'a> Parser<'l, 'a> {
             }
             _ => return Err(syntax(lexeme, TERM)),
         };
-        Ok((leaf, self.check_level(1, lexeme.place)?))
+        Ok((leaf, Self::check_level(1, lexeme.place)?))
     }
 
     fn peek_is_fact_to(&self) -> bool {
