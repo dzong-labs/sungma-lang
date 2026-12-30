@@ -9,7 +9,7 @@ use sungma_lang::{
     identifiers::{IdentifierError, Identifiers},
     namespace::{Constraint, Namespace},
     nonempty,
-    rewrite::Rewrite::{Computed, Exclusion, FactTo, This, Union},
+    rewrite::Rewrite::{Computed, Exclusion, FactTo, Intersection, This, Union},
     tdl::parse_one,
 };
 
@@ -18,7 +18,7 @@ type TestResult<T = ()> = Result<T, Box<dyn std::error::Error + Send + Sync>>;
 const DOCUMENT: &str = "namespace: file
   parent<folder>
   group<@identity, ..team#lead>
-  viewer<group, ..group#member>: (this | (parent, reader)) ! group
+  viewer<group, ..group#member>: (this | (parent, reader) & (parent ! group) & (group | parent)) ! group
 ";
 
 const TABLE: [(&str, u32); 9] = [
@@ -110,10 +110,14 @@ fn the_tree_keeps_its_order_rewrites_and_constraints() -> TestResult {
     let viewer = Exclusion(
         Box::new(Union(nonempty![
             This,
-            FactTo {
-                factset: 1,
-                computed: 4
-            }
+            Intersection(nonempty![
+                FactTo {
+                    factset: 1,
+                    computed: 4
+                },
+                Exclusion(Box::new(Computed(1)), Box::new(Computed(2))),
+                Union(nonempty![Computed(2), Computed(1)])
+            ])
         ])),
         Box::new(Computed(2)),
     );
