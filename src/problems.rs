@@ -5,6 +5,8 @@ use std::{
 
 pub const MAX_ERRORS: usize = 50;
 
+pub const MAX_WARNINGS: usize = 50;
+
 #[derive(Debug, PartialEq, Eq)]
 pub struct Problems<E>(pub Vec<E>);
 

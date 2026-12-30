@@ -11,9 +11,9 @@ use sungma_lang::{
         MAX_NAMESPACE_BYTES, MAX_QUOTE_BYTES, MAX_RELATION_BYTES, NameError, NamespaceName,
         RelationName,
     },
-    namespace::{Constraint, MAX_REWRITE_DEPTH, Namespace, NamespaceError},
+    namespace::{Constraint, MAX_CYCLE_RELATIONS, MAX_REWRITE_DEPTH, Namespace, NamespaceError},
     nonempty,
-    problems::{MAX_ERRORS, Problems},
+    problems::{MAX_ERRORS, MAX_WARNINGS, Problems},
     rewrite::Rewrite::{self, Computed, FactTo, Intersection, This, Union},
 };
 
@@ -987,10 +987,10 @@ fn warnings(text: &str) -> TestResult<Vec<Warned>> {
         .warnings
         .into_iter()
         .map(|warning| {
-            let Place { line, column } = warning.place;
-            (line, column, warning.namespace, warning.kind.to_string())
+            let Place { line, column } = warning.place.ok_or("a warning without a place")?;
+            Ok((line, column, warning.namespace, warning.kind.to_string()))
         })
-        .collect())
+        .collect::<Result<_, &str>>()?)
 }
 
 #[test]
@@ -1067,13 +1067,8 @@ namespace: empty
         warning.to_string(),
         "line 1, column 1: namespace 'a' declares no relations"
     );
-    let shown: Vec<_> = tdl::parse("namespace: a\n  r<b, ..c>\n")?
-        .warnings
-        .iter()
-        .map(ToString::to_string)
-        .collect();
     assert_eq!(
-        shown,
+        shown("namespace: a\n  r<b, ..c>\n")?,
         [
             "line 2, column 5: namespace 'a': a constraint names namespace 'b', which isn't in the document; '..' before it marks a namespace outside",
             "line 2, column 8: namespace 'a': '..' outside any theory changes nothing",
@@ -1083,6 +1078,55 @@ namespace: empty
     assert!(warnings(DRIVE)?.is_empty());
     assert!(warnings(SAMPLE)?.is_empty());
     assert!(warnings("namespace: a\n  r<@identity, a, a#r>\n")?.is_empty());
+    Ok(())
+}
+
+fn shown(text: &str) -> TestResult<Vec<String>> {
+    let parsed = tdl::parse(text).map_err(|errors| format!("refused: {errors}"))?;
+    Ok(parsed.warnings.iter().map(ToString::to_string).collect())
+}
+
+fn dotted(count: usize) -> String {
+    (0..count).map(|i| format!("  r{i}<..a>\n")).collect()
+}
+
+fn unmarked(count: usize) -> String {
+    (0..count).map(|i| format!("  u{i}<b>\n")).collect()
+}
+
+#[test]
+fn warnings_stop_at_fifty() -> TestResult {
+    assert_eq!(MAX_WARNINGS, 50);
+    let more = "too many warnings; the first 50 are reported";
+    for relations in [dotted, unmarked] {
+        let fifty = shown(&format!("namespace: a\n{}", relations(50)))?;
+        assert_eq!(fifty.len(), 50);
+        assert!(!fifty.iter().any(|warning| warning == more));
+        for count in [51, 500] {
+            let cut = shown(&format!("namespace: a\n{}", relations(count)))?;
+            assert_eq!(cut.len(), 51);
+            assert_eq!(cut.get(..50), Some(fifty.as_slice()));
+            assert_eq!(cut.last().map(String::as_str), Some(more));
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn the_warnings_kept_are_the_first_in_the_document() -> TestResult {
+    for (first, second) in [
+        (
+            dotted as fn(usize) -> String,
+            unmarked as fn(usize) -> String,
+        ),
+        (unmarked, dotted),
+    ] {
+        let text = format!("namespace: a\n{}{}", first(30), second(60));
+        let warnings = tdl::parse(&text)?.warnings;
+        let places = warnings.iter().filter_map(|warning| warning.place);
+        let lines: Vec<_> = places.map(|place| place.line).collect();
+        assert_eq!(lines, (2..52).collect::<Vec<_>>());
+    }
     Ok(())
 }
 
@@ -1606,25 +1650,10 @@ fn a_dangling_target_is_reported_once_per_relation_that_names_it() -> TestResult
 fn relations_that_reach_each_other_are_one_cycle() -> TestResult {
     let error = only("namespace: t\n  a: b\n  b: c | a\n  c: a\n")?;
     assert_eq!(error.relation.as_deref(), Some("a"));
-    let ErrorKind::Namespace(NamespaceError::RewriteCycle { path, .. }) = error.kind else {
-        return Err(format!("expected a cycle, got {error}").into());
-    };
-    assert_eq!(path, ["a", "b", "a"]);
-    Ok(())
-}
-
-#[test]
-fn a_long_cycle_names_every_relation_on_its_path() -> TestResult {
-    let count = 20;
-    let ring: String = (0..count)
-        .map(|i| format!("  r{i}: r{}\n", (i + 1) % count))
-        .collect();
-    let error = only(&format!("namespace: t\n{ring}"))?;
-    let ErrorKind::Namespace(NamespaceError::RewriteCycle { path }) = error.kind else {
-        return Err(format!("expected a cycle, got {error}").into());
-    };
-    let every: Vec<_> = (0..count).chain([0]).map(|i| format!("r{i}")).collect();
-    assert_eq!(path, every);
+    assert_eq!(
+        error.to_string(),
+        "line 2, column 3: namespace 't': rewrite cycle: a -> b -> a"
+    );
     Ok(())
 }
 
@@ -2897,7 +2926,7 @@ fn the_largest_set_of_relations_reaching_each_other_is_one_cycle() -> TestResult
     let ErrorKind::Namespace(NamespaceError::RewriteCycle { path, .. }) = error.kind else {
         return Err(format!("expected a cycle, got {error}").into());
     };
-    assert_eq!(path.first(), path.last());
+    assert_eq!(path.len(), MAX_CYCLE_RELATIONS);
     assert_eq!(error.relation.as_deref(), Some("r0"));
     Ok(())
 }

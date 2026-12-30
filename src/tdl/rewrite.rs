@@ -65,7 +65,7 @@ impl ErrorKind {
                 | NamespaceError::UndeclaredComputedSubjectset { relation: name, .. } => {
                     name == relation
                 }
-                NamespaceError::RewriteCycle { path } => {
+                NamespaceError::RewriteCycle { path, .. } => {
                     path.first().is_some_and(|name| name == relation)
                 }
                 NamespaceError::TooDeep

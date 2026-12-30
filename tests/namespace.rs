@@ -1,6 +1,9 @@
 use sungma_lang::{
     name::{NamespaceName, RelationName, quote},
-    namespace::{Constraint, Declared, MAX_REWRITE_DEPTH, Namespace, NamespaceError, Problem},
+    namespace::{
+        Constraint, Declared, MAX_CYCLE_RELATIONS, MAX_REWRITE_DEPTH, Namespace, NamespaceError,
+        Problem,
+    },
     nonempty,
     problems::{MAX_ERRORS, Problems},
     rewrite::Rewrite::{self, Computed, Exclusion, This, Union},
@@ -34,6 +37,7 @@ fn computed<R>(relation: R, rewrite: Rewrite<R>) -> Declared<R, &'static str> {
 fn names(cycle: &[&str]) -> NamespaceError {
     NamespaceError::RewriteCycle {
         path: cycle.iter().map(|name| (*name).to_owned()).collect(),
+        more: 0,
     }
 }
 
@@ -214,24 +218,27 @@ fn a_long_chain_built_in_code_is_checked_without_a_crash() {
     assert!(Namespace::new(chain).is_ok());
 }
 
-#[test]
-fn a_large_cycle_built_in_code_is_one_problem_naming_every_relation() -> TestResult {
-    let count = 100_000;
-    let ring: Vec<_> = (0..count)
+fn ring(count: usize) -> Vec<Declared<usize, &'static str>> {
+    (0..count)
         .map(|i| computed(i, Computed((i + 1) % count)))
-        .collect();
-    let Problems(problems) = Namespace::new(ring).err().ok_or("built")?;
+        .collect()
+}
+
+#[test]
+fn a_large_cycle_built_in_code_is_one_problem_with_a_short_message() -> TestResult {
+    let count = 100_000;
+    let Problems(problems) = Namespace::new(ring(count)).err().ok_or("built")?;
     let [
         Problem {
             at: 0,
-            error: NamespaceError::RewriteCycle { path },
+            error: NamespaceError::RewriteCycle { path, more },
         },
     ] = problems.as_slice()
     else {
         return Err(format!("expected one cycle, got {} problems", problems.len()).into());
     };
-    let every: Vec<_> = (0..count).chain([0]).map(|i| i.to_string()).collect();
-    assert_eq!(*path, every);
+    let first: Vec<_> = (0..10).map(|i| i.to_string()).collect();
+    assert_eq!((path, *more), (&first, 99_990));
     Ok(())
 }
 
@@ -270,12 +277,22 @@ fn a_refused_namespace_shows_one_problem_per_line() -> TestResult {
 }
 
 #[test]
-fn a_cycle_error_names_its_whole_path() {
-    let error = names(&["a", "b", "c", "d", "e", "f", "g", "h", "i", "j", "a"]);
-    assert_eq!(
-        error.to_string(),
-        "rewrite cycle: a -> b -> c -> d -> e -> f -> g -> h -> i -> j -> a"
-    );
+fn a_cycle_error_names_at_most_ten_relations() -> TestResult {
+    assert_eq!(MAX_CYCLE_RELATIONS, 10);
+    for (count, message) in [
+        (
+            10,
+            "rewrite cycle: 0 -> 1 -> 2 -> 3 -> 4 -> 5 -> 6 -> 7 -> 8 -> 9 -> 0",
+        ),
+        (
+            11,
+            "rewrite cycle: 0 -> 1 -> 2 -> 3 -> 4 -> 5 -> 6 -> 7 -> 8 -> 9, and 1 more",
+        ),
+    ] {
+        let refused = Namespace::new(ring(count)).err().ok_or("built")?;
+        assert_eq!(refused.to_string(), message);
+    }
+    Ok(())
 }
 
 #[test]

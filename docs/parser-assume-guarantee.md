@@ -42,7 +42,7 @@ PG5. **One text.** Accepted namespaces that are equal print as the same document
 
 PG6. **The printer never refuses.** It prints whatever it is given, at any depth and any size, namespaces that no document could declare included. Only for those the parser accepts does PG4 say what the text means.
 
-PG7. **In line with the length.** Parsing takes time and memory in line with the document's length, and printing with the size of the namespaces, apart from sorting. The parser's use of the call stack is limited by the depth limit, and the printer's doesn't grow with depth. The number of errors is held to the error limit, with one more that says there were more. Every quote in an error or a warning has a limit too. An error for a cycle quotes each relation on its path, and there is at most one warning for each constraint and each header, so neither list outgrows the document.
+PG7. **In line with the length.** Parsing takes time and memory in line with the document's length, and printing with the size of the namespaces, apart from sorting. The parser's use of the call stack is limited by the depth limit, and the printer's doesn't grow with depth. The numbers of errors and of warnings are each held to a limit, with one more that says there were more. Every quote in an error or a warning has a limit too. An error for a cycle quotes a limited number of relations, and says how many it leaves out.
 
 PG8. **Honest errors.** An error quotes only what the document holds, with a full name completed by its theory's. It gives the line and column where there is one. Errors come in the order of the document. A quote shows control characters, and those that are invisible or reorder text, as escapes.
 
@@ -107,11 +107,13 @@ PE8. **A comment.** A comment runs to the line feed. In `editor // the usual ! b
 
 PE9. **Deep nesting.** A rewrite as deep as the limit is accepted, and one a level deeper is refused. So is one inside 200,000 parentheses, on a call stack of 2 MiB. Tests PG1, PG7.
 
-PE10. **A long chain and a large cycle.** 100,000 relations, each computed from the next, are accepted. A large set of relations that all reach each other is refused as one cycle. Tests PG1, PG7.
+PE10. **A long chain and a large cycle.** 100,000 relations, each computed from the next, are accepted. A large set of relations that all reach each other is refused as one cycle, with a short error. Tests PG1, PG7.
 
 PE11. **More errors than the error limit.** The first ones in the document are given, then one that says there were more. Tests PG7, PG8.
 
 PE12. **A name that would forge a log.** A malformed name that holds a line feed can't be quoted, since a line feed ends it. One that holds a U+202E or another control character is quoted with escapes, and one of 100,000 characters is cut. Tests PG8.
+
+PE13. **More warnings than the warning limit.** The first ones in the document are given, then one that says there were more. Tests PG7.
 
 ## Non-guarantees
 
