@@ -37,7 +37,7 @@ The crate holds no secrets, keeps no state, and reads nothing but what it is giv
 
 | Threat | What stops it | Shown by |
 | --- | --- | --- |
-| A very long document | PG7 keeps time and memory in line with the length. The length has no limit in the crate: PA1 leaves it to whoever takes the document. | `a_document_has_no_size_limit`, `the_printer_has_no_size_limit` |
+| A very long document | PG7 keeps time and memory in line with the length. The length has no limit in the crate: PA1: the edge, the service's entry point, limits it. | `a_document_has_no_size_limit`, `the_printer_has_no_size_limit` |
 | Deep nesting, or many parentheses | A depth limit of 100, held while the tree is built, with parentheses counted apart. PG1, PG7, PE9. PA2 asks for 2 MiB of stack. | `the_depth_limit_fits_a_small_stack`, `the_depth_limit_holds_for_levels_and_for_parentheses`, `the_depth_limit_counts_every_kind_of_level` |
 | A long chain of computed subjectsets, or a large cycle | The cycle search keeps its own stack. A cycle is one error, naming at most 10 relations. PG7, PE10. | `the_longest_chain_of_computed_subjectsets_is_accepted`, `the_largest_set_of_relations_reaching_each_other_is_one_cycle`, `a_cycle_error_names_at_most_ten_relations` |
 | Many errors | At most 50 are given, then one that says there were more. PG7, PE11. | `errors_stop_at_fifty`, `errors_past_the_limit_keep_the_earliest_in_document_order`, `a_comment_full_of_refused_characters_stops_at_the_limit` |
@@ -85,7 +85,7 @@ Whoever may see an error or a warning sees part of the document.
 
 The caller is trusted, and these are its part:
 
-- **Length.** It refuses a document, or a rewrite from elsewhere, that is too long (PA1). The compiler takes any size.
+- **Size.** A document's length is limited at the edge, the service's entry point (PA1), and is not the parser's concern. The compiler takes a rewrite of any size, so a caller that takes one from elsewhere limits it.
 - **Resources.** Stack and memory (PA2, PA3, CA4).
 - **The text.** It decodes the author's bytes as UTF-8 without changing them (PA4).
 - **Who may write.** Parsing says nothing about whether the author may declare a namespace, one under `sungma` included.
@@ -100,8 +100,8 @@ Tests: `a_very_deep_tree_built_in_code_is_refused_without_a_crash`, `a_rewrite_a
 
 | Threat | What stops it | Shown by |
 | --- | --- | --- |
-| A name left out | The mapping is refused. | `a_missing_name_is_refused` |
-| Two names of one namespace given one id | The mapping is refused, a relation and a namespace included. CA2 within a namespace, CE11. | `two_names_with_one_id_are_refused`, `mapping_two_namespaces_alike_is_refused` |
+| A name left out | The mapping is refused. PG10. | `a_missing_name_is_refused` |
+| Two names of one namespace given one id | The mapping is refused, a relation and a namespace included. PG10, CA2 within a namespace, CE11. | `two_names_with_one_id_are_refused`, `mapping_two_namespaces_alike_is_refused` |
 | Ids paired with names by their order | The table is keyed by name. Entries not asked for are ignored. | `every_distinct_name_is_asked_for_in_one_call`, `entries_not_asked_for_are_ignored` |
 | Two names given one id across namespaces | Nothing in the crate. CA2 is trusted. | |
 | A name whose id changes, or differs between namespaces or calls | Nothing in the crate. CA1 is trusted. | |
@@ -114,7 +114,7 @@ The lookup is asked only for a namespace the caller chose to map, so a caller ca
 
 | Threat | What stops it | Shown by |
 | --- | --- | --- |
-| The mapping changes a rewrite | It keeps order, nesting and constraints. No guarantee names the mapping; CA5 is what the compiler assumes of it. | `the_tree_keeps_its_order_rewrites_and_constraints` |
+| The mapping changes a rewrite | PG10, which gives what CA5 assumes. | `the_tree_keeps_its_order_rewrites_and_constraints` |
 | The bytecode means something else than the rewrite | CG1 and CG2, proved of a model: `cg1`, `cg2` in [`Guarantees.lean`](../../proofs/SungmaLang/Guarantees.lean). CE2, CE3, CE4, CE6, CE10, CE12. | `any_rewrite_compiles_and_reads_back` |
 | The code differs from the proved model | [The comparison](../../proofs/README.md#the-rust-compiler-against-it) of the two on the edge cases and random trees. | [`scripts/compare.sh`](../../scripts/compare.sh), in CI and weekly |
 | Bytecode that isn't one whole rewrite, or has a wrong count | CG3, CG4 (`cg3`, `cg4`) | `the_largest_count_is_the_largest_word`, the random trees |
@@ -132,11 +132,12 @@ The crate has one direct dependency, `thiserror`, whose macro runs while the cra
 | --- | --- |
 | A crate from somewhere else, or a changed one | `cargo deny` allows crates.io only, `Cargo.lock` pins each version and checksum, and CI builds with `--locked`. |
 | A dependency with a reported flaw | `cargo audit` on changes to Rust code or its build settings, for the crate and the fuzz crate, and Dependabot's alerts. |
-| A hostile update with no report | Nothing: Dependabot's patch and minor updates merge once the required checks pass. [#70](https://github.com/dzong-labs/sungma-lang/issues/70). |
 | A dependency that runs code in the release job | Nothing: packaging compiles the dependencies in the job that can sign. [#70](https://github.com/dzong-labs/sungma-lang/issues/70). |
-| A changed action | Each is pinned to a commit. |
+| A changed action | Each is pinned to a commit, which changes only by a pull request. |
 | A change that skips the checks | `main` takes changes through a pull request with the required checks. |
 | A release that isn't built from `main`, or is changed later | Only admins push a `v*` tag, the workflow refuses a commit off `main` and a tag that has a release, and each file is attested, as [releases](releases.md) says. |
+
+Dependabot's patch and minor updates merge by themselves once the required checks pass. This is an accepted choice. An update to a crate runs formatting, lints, the docs build, the tests in both profiles, coverage, `cargo audit`, `cargo deny`, fuzzing, the comparison with the model, CodeQL and the proofs. An update to an action runs CodeQL and the proofs, and the Rust checks only when it changes their workflow or a local action. None of these is a review of the new code.
 
 The release uses the stable toolchain of the day. A caller builds with its own lock file, so what it compiles with Sungma-lang is its own to check.
 
@@ -144,7 +145,8 @@ The release uses the stable toolchain of the day. A caller builds with its own l
 
 | What | Owner |
 | --- | --- |
-| The length of a document, who may write a namespace, and `sungma`'s protection | Write. [sungma-write#8](https://github.com/dzong-labs/sungma-write/issues/8) is for the length. |
+| The length of a document (PA1) | The edge, the service's entry point |
+| Who may write a namespace, and `sungma`'s protection | Write |
 | Constraints, enforced when a fact is stored | Write |
 | One name, one id, for good (CA1, CA2) | Write, which implements the lookup: [sungma-write#7](https://github.com/dzong-labs/sungma-write/issues/7) |
 | That a relation or namespace named in another namespace exists, and what trusting it means | Whoever resolves references; [Sungma#252](https://github.com/dzong-labs/Sungma/issues/252) |

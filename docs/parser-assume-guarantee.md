@@ -1,13 +1,13 @@
 ---
 title: Parser and printer assume-guarantee
 type: note
-summary: What the parser and printer of TDL owe whoever uses the namespaces, what they may assume, and the edge cases that test each statement.
+summary: What the parser and printer of TDL, and the mapping from names to ids, owe whoever uses the namespaces, what they may assume, and the edge cases that test each statement.
 status: evolving
 ---
 
 # Parser and printer assume-guarantee
 
-The parser turns a TDL document into namespaces, and the printer turns namespaces into a document. This says what each must give, and what that rests on. A document that is accepted and read wrong can let somebody in, and nothing after the parser can notice.
+The parser turns a TDL document into namespaces, and the printer turns namespaces into a document. A mapping then replaces a namespace's names with ids. This says what each must give, and what that rests on. A document that is accepted and read wrong can let somebody in, and nothing after the parser can notice.
 
 [The TDL specification](specs/theory-documents.md) owns the language: its grammar, its names, its checks and its limits. None of them is repeated here.
 
@@ -28,7 +28,7 @@ A *namespace* is its relations, each with a rewrite and a set of constraints. Tw
 
 ## Guarantees
 
-PG stands for parser guarantee, PA for parser assumption and PE for parser edge case. The printer's are among them.
+PG stands for parser guarantee, PA for parser assumption and PE for parser edge case. The printer's and the mapping's are among them.
 
 PG1. **An answer for every text.** Every document is accepted or refused. None crashes the parser or keeps it from ending.
 
@@ -48,6 +48,8 @@ PG8. **Honest errors.** An error quotes only what the document holds, with a ful
 
 PG9. **The same every time.** One version always gives a document the same answer.
 
+PG10. **Mapped as written.** Mapping a namespace from names to ids asks the lookup, in one call, for every distinct name in it, its own included. It gives the namespace in ids, with its own id, only when the lookup gives an id for each of those names and no two of them share one. Each name is then replaced by that id and nothing else changes: the same relations and constraints in the same order, and each rewrite with the same operators, operands and nesting. When the lookup fails, leaves a name out or gives two names one id, there is an error and no namespace. Ids for names that weren't asked for are ignored. That an id is the right one for its name is the lookup's part, as the compiler's CA1 and CA2 say.
+
 ## Assumptions
 
 PA1. **Somebody limits the length.** PG7 keeps the cost in line with the length, and the length itself has no limit here. Whoever takes a document from outside refuses one that is too long. Trusted.
@@ -64,7 +66,7 @@ PA5. **The specification is right.** PG2 is about the grammar and the checks as 
 
 | Who | Needs | Given by |
 | --- | --- | --- |
-| The compiler, CA5 | The rewrite as its author wrote it | PG2, with the mapping from names to ids after it |
+| The compiler, CA5 | The rewrite as its author wrote it | PG2, and PG10 for the ids |
 | Whoever stores a namespace | Nothing from a refused document | PG3 |
 | Whoever resolves references | Each namespace already checked against itself, and every name in full | PG2 |
 | Whoever shows a stored namespace for editing | That saving it unchanged changes nothing | PG4, PG5 |
@@ -84,6 +86,7 @@ By tests and fuzzing, not by proof. Proving a parser costs far more than proving
 | PG7 | Documents large enough that quadratic work would show, and PE9 on a 2 MiB stack. |
 | PG8 | Each kind of error with its place and its whole message, after characters of several bytes too. PE11 and PE12. |
 | PG9 | The parser reads nothing but the text. |
+| PG10 | A fixed document mapped with a fixed table: `every_distinct_name_is_asked_for_in_one_call`; `the_tree_keeps_its_order_rewrites_and_constraints`, over a union, an exclusion, a fact-to-subjectset and every kind of constraint; `a_missing_name_is_refused`; `two_names_with_one_id_are_refused`; `the_error_of_the_lookup_reaches_the_caller`; `entries_not_asked_for_are_ignored`. |
 
 The round trip doesn't show PG2. A parser and a printer that share a mistake agree with each other. That is why the trees of the forms are written by hand.
 
